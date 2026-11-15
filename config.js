@@ -115,11 +115,11 @@ function calcBonoAsesor(totalPuntos, cfg, ajuste){
   else if(totalPuntos >= cfg.nivel1_pts){ garantizado = cfg.nivel1_bono; nivelAlcanzado = 1; }
   // Desde la fecha de la regla, el garantizado es solo del call center.
   if(ajuste && ajuste.sinGarantizado){ garantizado = 0; nivelAlcanzado = 0; }
-  // Planta (nómina): no usa puntos ni garantizado.
+  // Asesor contratado (planta): se paga con puntos x valor del punto, pero
+  // solo los créditos "pagables" (mercado natural siempre; los de empresa
+  // cuando cumple el piso de su categoría). Sin garantizado ni bonos.
   if(ajuste && ajuste.aplica){
-    comisionVariable = (ajuste.caso==='completo')
-      ? (ajuste.pagoPlanta || 0)                          // tarifa de cada entidad (editable en Entidades)
-      : (ajuste.baseCausada || 0) * ajuste.factor;        // % de las comisiones causadas
+    comisionVariable = (ajuste.puntosPagables || 0) * cfg.valor_punto + (ajuste.pagoAnterior || 0);
     garantizado = 0; nivelAlcanzado = 0;
   }
   return { comisionVariable, garantizado, bono: comisionVariable+garantizado, nivelAlcanzado, ajuste: ajuste || null };
@@ -127,35 +127,37 @@ function calcBonoAsesor(totalPuntos, cfg, ajuste){
 
 /* ============================================================
    TIPOS DE ASESOR (desde noviembre 2026)
-   - free: puntos x valor del punto, sin garantizado.
+   - free: sin contrato. Puntos x valor del punto desde el primer millón,
+     sin garantizado, sin metas.
    - call_center: puntos x valor del punto + garantizado por nivel
      (el garantizado es solo de call center).
-   - planta (nómina): sin puntos ni garantizado. Debe cumplir en el mes
-     un colchón de millones DESEMBOLSADOS en bancos y en financieras:
-       cumple los dos            -> comisión completa = suma de
-                                    (millones x tarifa de planta de cada
-                                    entidad); la tarifa se edita en
-                                    Entidades, vista "Planta"
-       cumple financieras solo   -> 10% del TOTAL de comisiones causadas
-       cumple bancos solo        -> 5% del TOTAL de comisiones causadas
-       no cumple ninguno         -> 0
-     ("comisiones causadas" = lo que las entidades pagan por todos sus
-     desembolsos del mes, bancos y financieras juntos).
+   - planta = ASESOR CONTRATADO (nómina). Se paga con puntos x valor del
+     punto, igual que el free, pero con pisos:
+       * su mercado natural se paga desde el primer millón;
+       * los créditos de la empresa (campaña manual / campaña IA) se pagan
+         cuando cumple el piso de su categoría en el mes, medido en créditos
+         desembolsados: $100 millones en financieras y $250 millones en bancos
+         (cada piso destraba solo su categoría);
+       * no tiene garantizado ni bonos.
    Los meses anteriores a desdeMes no cambian (liquidaciones ya hechas).
    ============================================================ */
-const TIPOS_ASESOR = { free:'Asesor free', planta:'Planta (nómina)', call_center:'Call center' };
-const PLANTA_REGLA = { desdeMes:'2026-11', colchonBancoMillones:250, colchonFinancieraMillones:100, pctSoloFinanciera:0.10, pctSoloBanco:0.05 };
+const TIPOS_ASESOR = { free:'Asesor free', planta:'Asesor contratado', call_center:'Call center' };
+// Fecha desde la cual rige el esquema nuevo de asesores contratados y analistas.
+// Todo crédito desembolsado ANTES de esta fecha se liquida con la regla anterior
+// (lo que llevaban se queda así); desde esta fecha, con la regla nueva, y los
+// pisos y rangos del mes se cuentan de nuevo desde ese día.
+const NUEVO_ESQUEMA_DESDE = '2026-11-17';
+const PLANTA_REGLA = { desdeMes:'2026-11', colchonBancoMillones:250, colchonFinancieraMillones:100, pctSoloFinanciera:0, pctSoloBanco:0 };
+const esAnteriorAlEsquemaNuevo = c => (c.fecha_desembolso || '9999-12-31') < NUEVO_ESQUEMA_DESDE;
 
-// Tarifa de planta de un crédito: depende de si el cliente es natural
-// (origen mercado_natural) o de la empresa (campañas, leads de Credixpertos).
+// ---- Regla ANTERIOR del asesor de planta (créditos anteriores al 17 de noviembre) ----
+//   cumple los dos colchones -> millones x tarifa de planta de cada entidad
+//   si no cumple los dos colchones -> 0 (el 10% y el 5% por cumplir solo uno ya NO aplican)
 function tarifaPlanta(c){
   const e = c.entidades || {};
   return c.origen==='mercado_natural' ? e.pago_planta_natural : e.pago_planta_empresa;
 }
-
-// desembolsosDelMes: créditos desembolsados del asesor en ese mes, cada
-// uno con monto y entidades {tipo, entidad_paga, pago_planta_natural, pago_planta_empresa}.
-function evaluarAjusteAsesor(tipo, mesISO, desembolsosDelMes){
+function evaluarAjusteAsesorLegacy(tipo, mesISO, desembolsosDelMes){
   const R = PLANTA_REGLA;
   tipo = tipo || 'free';
   const vigente = (mesISO||'') >= R.desdeMes;
@@ -173,25 +175,167 @@ function evaluarAjusteAsesor(tipo, mesISO, desembolsosDelMes){
   });
   const cumpleBanco = bancoM >= R.colchonBancoMillones;
   const cumpleFin = finM >= R.colchonFinancieraMillones;
-  const r = Object.assign(base, { aplica:true, bancoM, finM, baseCausada, pagoPlanta, sinTarifa, cumpleBanco, cumpleFin,
-    faltaBancoM: Math.max(0, R.colchonBancoMillones-bancoM), faltaFinM: Math.max(0, R.colchonFinancieraMillones-finM) });
-  if(cumpleBanco && cumpleFin){ r.caso='completo'; r.factor=1; r.texto='Cumples el colchón en bancos y financieras: comisionas completo según la tarifa de cada entidad'; }
-  else if(cumpleFin){ r.caso='solo_financiera'; r.factor=R.pctSoloFinanciera; r.texto='Cumples financieras pero no bancos: '+Math.round(R.pctSoloFinanciera*100)+'% de las comisiones causadas'; }
-  else if(cumpleBanco){ r.caso='solo_banco'; r.factor=R.pctSoloBanco; r.texto='Cumples bancos pero no financieras: '+Math.round(R.pctSoloBanco*100)+'% de las comisiones causadas'; }
-  else { r.caso='ninguno'; r.factor=0; r.texto='Aún no cumples el colchón: sin comisión'; }
+  const r = Object.assign(base, { aplica:true, bancoM, finM, baseCausada, pagoPlanta, sinTarifa, cumpleBanco, cumpleFin });
+  if(cumpleBanco && cumpleFin){ r.caso='completo'; r.factor=1; }
+  else if(cumpleFin){ r.caso='solo_financiera'; r.factor=R.pctSoloFinanciera; }
+  else if(cumpleBanco){ r.caso='solo_banco'; r.factor=R.pctSoloBanco; }
+  else { r.caso='ninguno'; r.factor=0; }
+  r.pagoAnterior = (r.caso==='completo') ? pagoPlanta : baseCausada * r.factor;
   return r;
+}
+
+// ¿Se le paga este crédito a un asesor contratado este mes?
+function plantaPagable(c, cumpleBanco, cumpleFin){
+  if(c.origen==='mercado_natural') return true;
+  const t = (c.entidades || {}).tipo;
+  return (t==='BANCO' && cumpleBanco) || (t==='FINANCIERA' && cumpleFin);
+}
+
+// desembolsosDelMes: créditos desembolsados del asesor en ese mes, cada
+// uno con monto, origen, puntos_calculados y entidades {tipo, ...}.
+function evaluarAjusteAsesorNuevo(tipo, mesISO, desembolsosDelMes){
+  const R = PLANTA_REGLA;
+  tipo = tipo || 'free';
+  const vigente = (mesISO||'') >= R.desdeMes;
+  const base = { tipo, aplica:false, caso:'completo', factor:1, texto:'', sinGarantizado: vigente && tipo!=='call_center' };
+  if(tipo!=='planta' || !vigente) return base;
+  let bancoM = 0, finM = 0;
+  (desembolsosDelMes||[]).forEach(c=>{
+    const t = (c.entidades || {}).tipo;
+    const m = millonesExactos(c.monto);
+    if(t==='BANCO') bancoM += m; else if(t==='FINANCIERA') finM += m;
+  });
+  const cumpleBanco = bancoM >= R.colchonBancoMillones;
+  const cumpleFin = finM >= R.colchonFinancieraMillones;
+  let puntosPagables = 0, puntosBloqueados = 0;
+  (desembolsosDelMes||[]).forEach(c=>{
+    const pts = +c.puntos_calculados || 0;
+    if(plantaPagable(c, cumpleBanco, cumpleFin)) puntosPagables += pts; else puntosBloqueados += pts;
+  });
+  const r = Object.assign(base, { aplica:true, bancoM, finM, cumpleBanco, cumpleFin, puntosPagables, puntosBloqueados,
+    faltaBancoM: Math.max(0, R.colchonBancoMillones-bancoM), faltaFinM: Math.max(0, R.colchonFinancieraMillones-finM) });
+  if(cumpleBanco && cumpleFin){ r.caso='completo'; r.texto='Cumples los dos pisos: se te pagan todos tus créditos del mes'; }
+  else if(cumpleFin){ r.caso='solo_financiera'; r.texto='Cumples el piso de financieras: se te pagan las financieras y tu mercado natural. Los bancos de la empresa se pagan al llegar al piso de bancos'; }
+  else if(cumpleBanco){ r.caso='solo_banco'; r.texto='Cumples el piso de bancos: se te pagan los bancos y tu mercado natural. Las financieras de la empresa se pagan al llegar al piso de financieras'; }
+  else { r.caso='ninguno'; r.texto='Aún no llegas a los pisos: por ahora solo se te paga tu mercado natural'; }
+  return r;
+}
+
+// Entrada única: separa lo anterior al 17 de noviembre (regla anterior) de lo
+// posterior (regla nueva) y arma el ajuste del mes.
+function evaluarAjusteAsesor(tipo, mesISO, desembolsosDelMes){
+  tipo = tipo || 'free';
+  if(tipo!=='planta' || (mesISO||'') < PLANTA_REGLA.desdeMes) return evaluarAjusteAsesorLegacy(tipo, mesISO, desembolsosDelMes);
+  const lista = desembolsosDelMes || [];
+  const antes = lista.filter(esAnteriorAlEsquemaNuevo);
+  const despues = lista.filter(c=>!esAnteriorAlEsquemaNuevo(c));
+  const aj = evaluarAjusteAsesorNuevo(tipo, mesISO, despues);
+  if(antes.length){
+    aj.viejo = evaluarAjusteAsesorLegacy(tipo, mesISO, antes);
+    aj.pagoAnterior = aj.viejo.pagoAnterior || 0;
+  }
+  return aj;
 }
 
 // Comisión de un crédito puntual del asesor, según su tipo/ajuste
 // (para el detalle por crédito del cierre).
 function comisionCreditoAsesor(c, aj, valorPunto){
+  const pts = (+c.puntos_calculados||0) * valorPunto;
   if(aj && aj.aplica){
-    const e = c.entidades || {};
-    const m = millonesExactos(c.monto);
-    if(aj.caso==='completo') return m * (+tarifaPlanta(c) || 0);
-    return m * (+e.entidad_paga || 0) * aj.factor;
+    if(esAnteriorAlEsquemaNuevo(c)){
+      const v = aj.viejo;
+      if(!v || !v.aplica) return 0;
+      const m = millonesExactos(c.monto);
+      if(v.caso==='completo') return m * (+tarifaPlanta(c) || 0);
+      return m * (+(c.entidades||{}).entidad_paga || 0) * v.factor;
+    }
+    return plantaPagable(c, aj.cumpleBanco, aj.cumpleFin) ? pts : 0;
   }
-  return (+c.puntos_calculados||0) * valorPunto;
+  return pts;
+}
+
+/* ============================================================
+   ANALISTA CONTRATADA: PAGO POR OPERACIÓN (desde noviembre 2026)
+   Una operación = un crédito aprobado (en el sistema: desembolsado
+   dentro del mes), sin importar el valor del crédito. Ya no se paga
+   por puntos ni por umbral de colocación.
+     menos de 5 operaciones : no se paga
+     5 a 9                  : $10.000
+     10 a 14                : $25.000
+     15 a 29                : $30.000
+     30 en adelante         : $40.000
+   modo 'todas'     : todas las operaciones del mes se pagan al valor
+                      del rango en que quedó (12 ops = 12 x $25.000).
+   modo 'escalonado': cada operación se paga al valor de su propio
+                      número (las primeras a un valor, las siguientes a otro).
+   Cambia la escala o el modo aquí si la gerencia lo define distinto.
+   La ruleta (cada 3 créditos aprobados) sigue aparte.
+   ============================================================ */
+const ANALISTA_OPERACION = {
+  desdeFecha: NUEVO_ESQUEMA_DESDE,
+  modo: 'todas',
+  escala: [ {desde:5, valor:10000}, {desde:10, valor:25000}, {desde:15, valor:30000}, {desde:30, valor:40000} ],
+};
+// ¿Ese mes tiene créditos bajo el esquema nuevo? (noviembre es mixto: antes y después del 17)
+function analistaPorOperacion(mesISO){ return (mesISO||'') >= NUEVO_ESQUEMA_DESDE.slice(0,7); }
+// ¿Se le sigue pagando a la analista por este crédito propio con la regla anterior?
+function analistaPropioCuenta(c){ return esAnteriorAlEsquemaNuevo(c); }
+function valorPorOperacion(n){
+  let v = 0;
+  ANALISTA_OPERACION.escala.forEach(t=>{ if(n >= t.desde) v = t.valor; });
+  return v;
+}
+function pagoAnalistaOperaciones(n){
+  if(ANALISTA_OPERACION.modo==='escalonado'){
+    let total = 0; for(let k=1;k<=n;k++) total += valorPorOperacion(k); return total;
+  }
+  return n * valorPorOperacion(n);
+}
+// Siguiente rango por alcanzar (o null si ya está en el último).
+function proximoRangoAnalista(n){
+  const t = ANALISTA_OPERACION.escala.find(x=>x.desde > n);
+  return t ? { desde:t.desde, valor:t.valor, faltan:t.desde-n } : null;
+}
+// ¿Quién gestionó el crédito? La analista marcada en el crédito; si no
+// hay, la propia titular si es analista; si no, la analista asignada al asesor.
+function analistaDeCredito(c){
+  return c.analista_gestion_id || (c.perfiles?.rol==='analista' ? c.titular_id : (c.perfiles?.analista_id || null));
+}
+async function calcularPagoAnalistasOperacion(analistaId, mesISO, desdeFecha){
+  const inicio = desdeFecha && desdeFecha > mesISO + '-01' ? desdeFecha : mesISO + '-01';
+  const fin = primerDiaMesSiguiente(mesISO);
+  const { data } = await supabase.from('creditos')
+    .select('id, monto, estado, entidad_id, titular_id, analista_gestion_id, fecha_desembolso, entidades:entidad_id(tipo), perfiles:titular_id(rol, analista_id)')
+    .eq('estado', 'desembolsado')
+    .gte('fecha_desembolso', inicio).lt('fecha_desembolso', fin)
+    .order('fecha_desembolso', { ascending:true });
+  const porAnalista = {};
+  (data||[]).forEach(c=>{
+    const a = analistaDeCredito(c);
+    if(!a) return;
+    (porAnalista[a] = porAnalista[a] || []).push(c);
+  });
+  const ids = analistaId ? [analistaId] : Object.keys(porAnalista);
+  const detalle = { BANCO:{comisionTotal:0, excedenteTotal:0, acumuladoMillones:0, porCredito:[]}, FINANCIERA:{comisionTotal:0, excedenteTotal:0, acumuladoMillones:0, porCredito:[]} };
+  let comisionTotal = 0;
+  const resumen = {};
+  ids.forEach(id=>{
+    const lista = porAnalista[id] || [];
+    const n = lista.length;
+    const pago = pagoAnalistaOperaciones(n);
+    resumen[id] = { operaciones:n, valorOperacion:valorPorOperacion(n), pago, proximo:proximoRangoAnalista(n) };
+    comisionTotal += pago;
+    lista.forEach(c=>{
+      const t = c.entidades?.tipo;
+      if(!detalle[t]) return;
+      detalle[t].acumuladoMillones += millonesExactos(c.monto);
+      detalle[t].porCredito.push({ credito:c, excedente:0, comisionCredito: n ? pago/n : 0 });
+      detalle[t].comisionTotal += n ? pago/n : 0;
+    });
+  });
+  const mia = analistaId ? resumen[analistaId] : null;
+  return { comisionTotal, detalle, modo:'operacion', porAnalista:resumen,
+    operaciones: mia ? mia.operaciones : null, valorOperacion: mia ? mia.valorOperacion : null, proximo: mia ? mia.proximo : null };
 }
 
 /* ============================================================
@@ -275,8 +419,30 @@ function ultimoDiaDelMes(mesISO){
 // importar cuál analista quedó asignada.
 async function calcularComisionEquipoAnalista(asesorIds, analistaId, mesISO){
   mesISO = mesISO || mesActualISO();
+  const D = NUEVO_ESQUEMA_DESDE, mesD = D.slice(0,7);
+  if(mesISO < mesD) return calcularComisionEquipoAnalistaLegacy(asesorIds, analistaId, mesISO);
+  if(mesISO > mesD) return calcularPagoAnalistasOperacion(analistaId, mesISO, null);
+  // Mes de transición: antes del 17 con la regla anterior, desde el 17 por operación.
+  const [a, b] = await Promise.all([
+    calcularComisionEquipoAnalistaLegacy(asesorIds, analistaId, mesISO, D),
+    calcularPagoAnalistasOperacion(analistaId, mesISO, D),
+  ]);
+  const detalle = {};
+  ['BANCO','FINANCIERA'].forEach(t=>{
+    detalle[t] = {
+      comisionTotal: a.detalle[t].comisionTotal + b.detalle[t].comisionTotal,
+      excedenteTotal: a.detalle[t].excedenteTotal + b.detalle[t].excedenteTotal,
+      acumuladoMillones: a.detalle[t].acumuladoMillones + b.detalle[t].acumuladoMillones,
+      porCredito: a.detalle[t].porCredito.concat(b.detalle[t].porCredito),
+    };
+  });
+  return Object.assign({}, b, { comisionTotal: a.comisionTotal + b.comisionTotal, detalle, mixto:true, comisionAnterior: a.comisionTotal });
+}
+// Regla anterior (umbral de equipo). hastaFecha (exclusiva) limita a lo anterior al esquema nuevo.
+async function calcularComisionEquipoAnalistaLegacy(asesorIds, analistaId, mesISO, hastaFecha){
+  mesISO = mesISO || mesActualISO();
   const inicio = mesISO + '-01';
-  const fin = primerDiaMesSiguiente(mesISO);
+  const fin = hastaFecha || primerDiaMesSiguiente(mesISO);
   const fechaRef = ultimoDiaDelMes(mesISO);
 
   const { data } = await supabase.from('creditos')
