@@ -192,10 +192,13 @@ function rlgRender(){
         <div><span class="rl-lbl">Premio mayor</span><input class="rl-in" id="rlPremio" value="${j&&j.premio?rlEsc(j.premio):''}" placeholder="Ej: cena para dos" ${cerrado?'disabled':''}></div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+        ${cerrado ? `<button class="rl-btn" onclick="rlgReabrirJuego()">Reabrir juego</button>` : ''}
         <button class="rl-btn" onclick="rlgGuardarJuego()" ${(!j||cerrado)?'disabled':''}>Guardar cambios</button>
         <button class="rl-btn sec" onclick="rlgNuevoJuego()">Crear juego nuevo</button>
         <button class="rl-btn sec" onclick="rlgCerrarJuego()" ${(!j||cerrado)?'disabled':''}>Cerrar juego y declarar ganador</button>
-      </div>` : ''}
+      </div>
+      ${cerrado ? '<p class="rl-sub" style="margin-top:10px">Este juego está cerrado. Para registrar giros pendientes, reábrelo, registra los giros (si son posteriores a la fecha de fin, el admin primero amplía la fecha de fin) y vuelve a cerrarlo para declarar el ganador.</p>' : ''}` : ''}
+      ${(cerrado && !esAdmin) ? `<div style="margin-top:14px"><button class="rl-btn" onclick="rlgReabrirJuego()">Reabrir juego</button></div>` : ''}
       <div id="rlMsgJuego"></div>
     </div>`;
 
@@ -204,7 +207,7 @@ function rlgRender(){
   const cardRegistro = !j ? '' : `
     <div class="rl-card">
       <h2>Registrar giro</h2>
-      <p class="rl-sub">${cerrado ? 'Este juego está cerrado: ya no se pueden registrar giros.' : 'Anota quién giró, por qué ganó el giro y en qué casilla cayó. Los puntos y el bono se calculan solos.'}</p>
+      <p class="rl-sub">${cerrado ? 'Este juego está cerrado: ya no se pueden registrar giros.' + (esAdmin ? ' Usa "Reabrir juego" arriba para registrar los pendientes.' : ' Usa "Reabrir juego" para registrar los pendientes.') : 'Anota quién giró, por qué ganó el giro y en qué casilla cayó. Los puntos y el bono se calculan solos.'}</p>
       ${dentro ? `
       <div class="rl-grid">
         <div><span class="rl-lbl">Persona</span><select class="rl-in" id="rlPersona" onchange="rlgPersonaCambio()">
@@ -369,6 +372,13 @@ async function rlgGuardarJuego(){
   const { error } = await supabase.from('ruleta_juegos').update({ nombre, fecha_inicio: ini, fecha_fin: fin, premio }).eq('id', j.id);
   if(error){ rlgMsg('rlMsgJuego','No se pudo guardar: '+error.message,'err'); return; }
   await rlgCargar(); rlgRender(); rlgMsg('rlMsgJuego','Cambios guardados.','ok');
+}
+async function rlgReabrirJuego(){
+  const j = rlgJuego(); if(!j || !j.cerrado_en) return;
+  if(!confirm('Reabrir "'+j.nombre+'". Se borra el ganador declarado y podrás registrar giros de nuevo. Después tendrás que cerrarlo otra vez. ¿Seguro?')) return;
+  const { error } = await supabase.rpc('ruleta_reabrir_juego', { p_juego: j.id });
+  if(error){ rlgMsg('rlMsgJuego','No se pudo reabrir: '+error.message,'err'); return; }
+  await rlgCargar(); rlgRender(); rlgMsg('rlMsgJuego','Juego reabierto. Ya puedes registrar giros.','ok');
 }
 async function rlgNuevoJuego(){
   const nombre = prompt('Nombre del juego nuevo (ej. Ruleta noviembre - diciembre 2026):');
