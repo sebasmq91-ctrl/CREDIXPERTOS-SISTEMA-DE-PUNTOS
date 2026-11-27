@@ -75,6 +75,16 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
     <div class="row-actions"><button class="btn btn-ghost" onclick="addRadicacion()">+ Agregar crédito radicado</button></div>
   </div>
 
+  <!-- CLIENTES QUE LOS ASESORES ME ASIGNARON -->
+  <div class="card">
+    <h2>Clientes que me asignaron los asesores</h2>
+    <p class="sub">Créditos que los asesores te marcaron como su analista (o de los asesores que tienes asignados y no eligieron a nadie más). Cuentan como operación tuya cuando se desembolsan. Los radicados son los que están en trámite; los desembolsados son los del mes elegido abajo.</p>
+    <table>
+      <thead><tr><th>Asesor</th><th>Cliente</th><th>Cédula</th><th>Entidad</th><th>Estado</th><th>Fecha</th></tr></thead>
+      <tbody id="asignadosBody"></tbody>
+    </table>
+  </div>
+
   <!-- SELECTOR DE MES -->
   <div class="card">
     <h2>2 · Mes a consultar</h2>
@@ -222,6 +232,7 @@ function actualizarEtiquetasMes(){
 async function cambiarMes(){
   MES_SELECCIONADO = document.getElementById('selMes').value;
   await renderMes();
+  await cargarAsignados();
 }
 
 async function iniciar(){
@@ -255,7 +266,7 @@ async function iniciar(){
   // tocar sus propias tablas (esas solo cambian cuando ella misma
   // edita, evitando perder el foco si alguien más registra algo).
   supabase.channel('equipo-creditos')
-    .on('postgres_changes', { event:'*', schema:'public', table:'creditos' }, ()=>{ cargarEquipo(); recalcularValorEquipo(); })
+    .on('postgres_changes', { event:'*', schema:'public', table:'creditos' }, ()=>{ cargarEquipo(); cargarAsignados(); recalcularValorEquipo(); })
     .subscribe();
 }
 
@@ -297,6 +308,29 @@ async function renderTodo(){
 
   await renderMes();
   await cargarEquipo();
+  await cargarAsignados();
+}
+// Créditos de asesores que le cuentan a ELLA: los que el asesor le marcó
+// (analista_gestion_id) y los de sus asesores asignados que no eligieron a
+// otra analista. Misma regla que usa el pago (analistaDeCredito en config.js).
+async function cargarAsignados(){
+  const inicio = MES_SELECCIONADO + '-01';
+  const fin = primerDiaMesSiguiente(MES_SELECCIONADO);
+  const sel = '*, perfiles:titular_id(nombre, rol, analista_id), entidades:entidad_id(nombre)';
+  const [rad, des] = await Promise.all([
+    supabase.from('creditos').select(sel).eq('estado','radicado').order('created_at',{ascending:false}),
+    supabase.from('creditos').select(sel).eq('estado','desembolsado').gte('fecha_desembolso', inicio).lt('fecha_desembolso', fin).order('fecha_desembolso',{ascending:false}),
+  ]);
+  const mios = (rad.data||[]).concat(des.data||[]).filter(c=>c.titular_id!==PERFIL.id && c.perfiles?.rol==='asesor' && analistaDeCredito(c)===PERFIL.id);
+  document.getElementById('asignadosBody').innerHTML = mios.map(r=>`
+    <tr>
+      <td>${r.perfiles?.nombre || '—'}</td>
+      <td>${r.cliente||'—'}</td>
+      <td>${r.cedula_cliente||'—'}</td>
+      <td>${r.entidades?.nombre || '—'}</td>
+      <td><span class="pill ${r.estado==='desembolsado'?'pill-des':'pill-rad'}">${r.estado==='desembolsado'?'Desembolsado':'Radicado'}</span></td>
+      <td>${r.estado==='desembolsado' ? (r.fecha_desembolso||'—') : (r.fecha_radicado||'—')}</td>
+    </tr>`).join('') || `<tr><td colspan="6" style="text-align:center;color:var(--muted)">Todavía no tienes clientes asignados por asesores.</td></tr>`;
 }
 
 // Todo lo que depende del mes elegido en el selector: sus desembolsos

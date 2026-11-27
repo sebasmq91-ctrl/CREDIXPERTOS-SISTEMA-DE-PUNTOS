@@ -73,9 +73,9 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   <!-- RADICADOS -->
   <div class="card">
     <h2>1 · Créditos radicados</h2>
-    <p class="sub">Agrega cada cliente en cuanto lo radiques. Verás una estimación de los puntos que generará; cuando la entidad desembolse, márcalo y esos puntos quedan confirmados.</p>
+    <p class="sub">Agrega cada cliente en cuanto lo radiques. Elige también la analista que gestiona ese crédito: le cuenta a ella en su sistema de puntos. Verás una estimación de los puntos que generará; cuando la entidad desembolse, márcalo y esos puntos quedan confirmados.</p>
     <table>
-      <thead><tr><th>Fecha</th><th>Cliente</th><th>Cédula</th><th>Monto ($)</th><th>Entidad</th><th>Origen</th><th>Puntos est.</th><th></th><th></th></tr></thead>
+      <thead><tr><th>Fecha</th><th>Cliente</th><th>Cédula</th><th>Monto ($)</th><th>Entidad</th><th>Origen</th><th>Analista</th><th>Puntos est.</th><th></th><th></th></tr></thead>
       <tbody id="radBody"></tbody>
     </table>
     <div class="row-actions"><button class="btn btn-ghost" onclick="addRadicacion()">+ Agregar crédito radicado</button></div>
@@ -94,7 +94,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   <div class="card">
     <h2>3 · Créditos desembolsados en <span id="mesEtiquetaDesembolsados">—</span></h2>
     <table>
-      <thead><tr><th>Fecha</th><th>Cliente</th><th>Cédula</th><th>Monto ($)</th><th>Entidad</th><th>Origen</th><th>Puntos</th><th></th></tr></thead>
+      <thead><tr><th>Fecha</th><th>Cliente</th><th>Cédula</th><th>Monto ($)</th><th>Entidad</th><th>Origen</th><th>Analista</th><th>Puntos</th><th></th></tr></thead>
       <tbody id="regBody"></tbody>
     </table>
   </div>
@@ -194,6 +194,7 @@ let ENTIDADES = [];
 let CFG = null;
 let PUNTOS_MAPA = {}; // PUNTOS_MAPA[entidad_id][origen] = puntos/millón vigentes hoy (solo para estimar antes del desembolso)
 let CC = { nombre:'', cedula:'', banco:'', cuenta:'' };
+let ANALISTAS = []; // analistas activas (para el selector de cada crédito)
 let RADICADOS_ACTUALES = []; // créditos radicados aún sin desembolsar (para el estimado del asesor contratado)
 let ACELERADORES_MES = []; // [{monto, motivo}] del mes elegido — bonos puntuales que el admin otorga a mano
 let MES_SELECCIONADO = ''; // 'YYYY-MM' — ninguna fila de creditos se borra nunca al cambiar de mes,
@@ -245,6 +246,7 @@ async function iniciar(){
   ENTIDADES = entidadesData || [];
   CFG = await configVigente();
   await cargarPuntosMapa();
+  await cargarAnalistas();
 
   const { data: ccData } = await supabase.from('datos_cobro').select('*').eq('perfil_id', PERFIL.id).maybeSingle();
   if(ccData) CC = ccData;
@@ -270,6 +272,31 @@ async function cargarPuntosMapa(){
     if(!(fila.origen in mapa[fila.entidad_id])) mapa[fila.entidad_id][fila.origen] = fila.puntos_por_millon;
   });
   PUNTOS_MAPA = mapa;
+}
+// Analistas activas para el selector. Primero por una función de la base
+// (27_analistas_para_asesores.sql, no depende de permisos de lectura);
+// si aún no se ha corrido, intenta leer la tabla de perfiles directamente.
+async function cargarAnalistas(){
+  let lista = null;
+  const r = await supabase.rpc('analistas_activas');
+  if(!r.error && Array.isArray(r.data)) lista = r.data;
+  if(!lista){
+    const d = await supabase.from('perfiles').select('id, nombre').eq('rol','analista').eq('activo', true).order('nombre');
+    lista = d.data || [];
+  }
+  ANALISTAS = lista;
+}
+function nombreAnalista(id){
+  const a = ANALISTAS.find(x=>x.id===id);
+  return a ? a.nombre : null;
+}
+// Si el asesor no elige ninguna, el crédito le cuenta a la analista que ya
+// tiene asignada (o a nadie si no tiene).
+function selectAnalista(valorId){
+  const porDefecto = PERFIL.analista_id ? (nombreAnalista(PERFIL.analista_id) || 'mi analista asignada') : null;
+  const textoVacio = porDefecto ? ('Mi analista habitual (' + porDefecto + ')') : 'Sin analista';
+  return '<select onchange="cambiarCampo(this,\'analista_gestion_id\')"><option value="">' + textoVacio + '</option>' +
+    ANALISTAS.map(a=>`<option value="${a.id}" ${a.id===valorId?'selected':''}>${a.nombre}</option>`).join('') + '</select>';
 }
 function estimarPuntos(entidadId, origen, monto){
   const tarifa = (PUNTOS_MAPA[entidadId] || {})[origen];
@@ -329,11 +356,12 @@ function renderRadicados(filas){
       <td><input type="text" inputmode="decimal" data-campo="monto" value="${fmtMoney(parseMonto(r.monto))}" onchange="cambiarCampo(this,'monto')"></td>
       <td>${selectEntidad(r.entidad_id)}</td>
       <td>${selectOrigen(r.origen)}</td>
+      <td>${selectAnalista(r.analista_gestion_id)}</td>
       <td style="font-weight:700;color:var(--brand)" data-estimado-cell="${r.id}">${estimado===null?'—':fmtNum(estimado)}</td>
       <td><button class="btn btn-gold" onclick="marcarDesembolsado('${r.id}')">✓ Desembolsó</button></td>
       <td><button class="del-x" onclick="borrarCredito('${r.id}')">✕</button></td>
     </tr>`;
-  }).join('') || `<tr><td colspan="9" style="text-align:center;color:var(--muted)">Sin créditos radicados pendientes.</td></tr>`;
+  }).join('') || `<tr><td colspan="10" style="text-align:center;color:var(--muted)">Sin créditos radicados pendientes.</td></tr>`;
 }
 function renderDesembolsados(filas){
   document.getElementById('regBody').innerHTML = filas.map(r=>`
@@ -344,9 +372,10 @@ function renderDesembolsados(filas){
       <td>${fmtMoney(parseMonto(r.monto))}</td>
       <td>${r.entidades?.nombre||'—'}</td>
       <td>${NOMBRES_ORIGEN[r.origen]||'—'}</td>
+      <td>${nombreAnalista(r.analista_gestion_id) || (PERFIL.analista_id ? (nombreAnalista(PERFIL.analista_id)||'Mi analista habitual') : '—')}</td>
       <td style="font-weight:700;color:var(--brand)">${fmtNum(r.puntos_calculados)}</td>
       <td><button class="del-x" onclick="borrarCredito('${r.id}')">✕</button></td>
-    </tr>`).join('') || `<tr><td colspan="8" style="text-align:center;color:var(--muted)">Sin desembolsos en ${etiquetaDeMes(MES_SELECCIONADO)}.</td></tr>`;
+    </tr>`).join('') || `<tr><td colspan="9" style="text-align:center;color:var(--muted)">Sin desembolsos en ${etiquetaDeMes(MES_SELECCIONADO)}.</td></tr>`;
 }
 // Colchón de planta: muestra cuánto lleva en bancos y en financieras
 // frente al mínimo del mes y qué porcentaje de su comisión se le paga.
@@ -469,6 +498,7 @@ async function cambiarCampo(el, campo){
   const fila = el.closest('tr');
   const id = fila.dataset.id;
   let valor = el.value;
+  if(campo==='analista_gestion_id') valor = el.value || null;
   if(campo==='monto'){ valor = reformatearInputDinero(el); } // muestra "$1.000.000" y devuelve el número limpio
   await supabase.from('creditos').update({ [campo]: valor }).eq('id', id);
   // Solo si cambió algo que afecta la estimación (monto/entidad/origen),
