@@ -97,6 +97,8 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 
     <div class="tabs">
       <div class="tab activo" data-panel="pSeguimiento" onclick="cambiarTab('pSeguimiento')">Seguimiento en vivo</div>
+      <div class="tab" data-panel="pGestion" onclick="cambiarTab('pGestion'); abrirGestion();">Gestión diaria en vivo</div>
+      <div class="tab" data-panel="pProduccion" onclick="cambiarTab('pProduccion'); abrirProduccion();">Producción diaria</div>
       <div class="tab" data-panel="pNiveles" onclick="cambiarTab('pNiveles')">Niveles y tarifas</div>
       <div class="tab" data-panel="pEntidades" onclick="cambiarTab('pEntidades')">Entidades</div>
       <div class="tab" data-panel="pUsuarios" onclick="cambiarTab('pUsuarios')">Usuarios</div>
@@ -328,6 +330,8 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   </div>
 
   <!-- ASISTENCIA -->
+  <div class="panel" id="pGestion"><div id="gestionRaiz"></div></div>
+  <div class="panel" id="pProduccion"><div id="produccionRaiz"></div></div>
   <div class="panel" id="pAsistencia"><div id="asistenciaRaiz"></div></div>
   <div class="panel" id="pRuleta"><div id="ruletaRaiz"></div></div>
 
@@ -399,6 +403,8 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 
 <script src="config.js?v=20261117"></script>
 <script src="asistencia.js"></script>
+<script src="produccion.js?v=20261201b"></script>
+<script src="gestion_vivo.js?v=20261202a"></script>
 <script src="ruleta.js"></script>
 <script>
 let PERFIL = null;
@@ -1818,6 +1824,12 @@ function imprimirLiquidacion(){
 /* ---------- Asistencia (módulo compartido en asistencia.js) ---------- */
 async function abrirRuleta(){
   await montarRuletaGestion(document.getElementById('ruletaRaiz'), { rol:'admin', perfilId: PERFIL.id });
+}
+async function abrirGestion(){
+  await montarGestionVivo(document.getElementById('gestionRaiz'));
+}
+async function abrirProduccion(){
+  await montarProduccion(document.getElementById('produccionRaiz'), { perfilId: PERFIL.id, puedeConfigurar: true });
 }
 async function abrirAsistencia(){
   await montarAsistencia(document.getElementById('asistenciaRaiz'), { puedeConfigurar:true, perfilId: PERFIL.id });
