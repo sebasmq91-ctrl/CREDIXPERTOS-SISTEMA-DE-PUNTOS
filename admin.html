@@ -260,7 +260,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
     <div class="card">
       <h2>Usuarios actuales</h2>
       <table>
-        <thead><tr><th>Nombre</th><th>Rol</th><th>Tipo de asesor</th><th>Analista asignada</th><th>Fecha de ingreso</th><th>% propio</th><th>Activo</th></tr></thead>
+        <thead><tr><th>Nombre</th><th>Rol</th><th>Tipo de asesor</th><th>Analista asignada</th><th>Fecha de ingreso</th><th>% propio</th><th>Activo</th><th>Clave</th></tr></thead>
         <tbody id="usuariosBody"></tbody>
       </table>
     </div>
@@ -839,7 +839,8 @@ async function cargarUsuarios(){
       <td>${u.rol==='asesor' ? `<input type="date" value="${u.fecha_ingreso||''}" onchange="cambiarFechaIngreso(this,'${u.id}')">` : '—'}</td>
       <td>${u.rol==='oficina_aliada' ? `<input type="number" min="0" max="100" step="0.5" style="max-width:90px" placeholder="global" value="${COMISION_PERSONAL[u.id]!==undefined?COMISION_PERSONAL[u.id]:''}" onchange="cambiarPorcentajePropio(this,'${u.id}')"> %` : '—'}</td>
       <td><input type="checkbox" ${u.activo?'checked':''} onchange="cambiarActivoUsuario(this,'${u.id}')"></td>
-    </tr>`).join('') || `<tr><td colspan="7" style="text-align:center;color:var(--muted)">Sin usuarios todavía.</td></tr>`;
+      <td style="white-space:nowrap"><button class="btn btn-ghost" style="padding:6px 12px;font-size:12px" onclick="cambiarClaveUsuario('${u.id}','${String(u.nombre||'').replace(/'/g,"\\'")}')">Cambiar clave</button></td>
+    </tr>`).join('') || `<tr><td colspan="8" style="text-align:center;color:var(--muted)">Sin usuarios todavía.</td></tr>`;
 }
 // Porcentaje de comisión propio por persona (ej. freelance 70). Si una
 // persona no tiene uno, se usa el global de "Niveles y tarifas".
@@ -898,6 +899,30 @@ async function invitarUsuario(){
   mostrarMsg('msgInvitar', 'Invitación enviada a '+email+'.', true);
   document.getElementById('invNombre').value=''; document.getElementById('invEmail').value='';
   await cargarUsuarios();
+}
+
+async function llamarCambiarClave(cuerpo){
+  const { data: { session } } = await supabase.auth.getSession();
+  const resp = await fetch(SUPABASE_URL + '/functions/v1/cambiar-clave', {
+    method: 'POST',
+    headers: { 'Content-Type':'application/json', 'Authorization':'Bearer '+session.access_token },
+    body: JSON.stringify(cuerpo),
+  });
+  const r = await resp.json().catch(()=>({}));
+  return { ok: resp.ok, ...r };
+}
+async function cambiarClaveUsuario(id, nombre){
+  const clave = prompt('Nueva clave para '+nombre+' (mínimo 8 caracteres).\n\nDeja el campo vacío y acepta si prefieres enviarle por correo un enlace para que él mismo la cree:');
+  if(clave === null) return;
+  if(clave.trim() === ''){
+    if(!confirm('¿Enviar a '+nombre+' un correo con el enlace para crear su clave?')) return;
+    const r = await llamarCambiarClave({ usuario_id:id, accion:'enlace' });
+    alert(r.ok ? 'Enlace enviado a '+r.email+'.' : 'No se pudo enviar: '+(r.error||''));
+    return;
+  }
+  if(clave.length < 8){ alert('La clave debe tener mínimo 8 caracteres.'); return; }
+  const r = await llamarCambiarClave({ usuario_id:id, accion:'establecer', clave });
+  alert(r.ok ? 'Clave cambiada. Pásasela a '+nombre+' por un medio privado; no se puede volver a ver.' : 'No se pudo cambiar: '+(r.error||''));
 }
 
 /* ---------- Seguimiento en vivo ---------- */
