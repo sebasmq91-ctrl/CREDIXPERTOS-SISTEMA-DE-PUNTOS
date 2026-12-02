@@ -244,7 +244,7 @@ async function iniciar(){
   document.getElementById('nombreAsesor').textContent = 'Hola, ' + PERFIL.nombre;
   document.getElementById('app').style.display = '';
   montarRuletaRanking(document.getElementById('ruletaRanking'), { perfilId: PERFIL.id });
-  montarProduccion(document.getElementById('produccionRaiz'), { autoRegistro: true, asesorId: PERFIL.id, perfilId: PERFIL.id });
+  montarProduccion(document.getElementById('produccionRaiz'), { autoRegistro: true, asesorId: PERFIL.id, perfilId: PERFIL.id, analistaDefault: PERFIL.analista_id || '' });
 
   MES_SELECCIONADO = mesActualISO();
   const selMes = document.getElementById('selMes');

@@ -417,7 +417,7 @@ async function abrirRuleta(){
   await montarRuletaGestion(document.getElementById('ruletaRaiz'), { rol:'coordinador', perfilId: PERFIL.id });
 }
 async function abrirProduccion(){
-  await montarProduccion(document.getElementById('produccionRaiz'), { perfilId: PERFIL.id });
+  await montarProduccion(document.getElementById('produccionRaiz'), { perfilId: PERFIL.id, puedeConfigurar: true });
 }
 async function abrirAsistencia(){
   await montarAsistencia(document.getElementById('asistenciaRaiz'), { puedeConfigurar:false, perfilId: PERFIL.id });
