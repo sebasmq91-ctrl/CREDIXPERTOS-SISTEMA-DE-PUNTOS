@@ -76,6 +76,9 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   </div>
 
   <!-- CLIENTES QUE LOS ASESORES ME ASIGNARON -->
+  <!-- CLIENTES QUE LOS ASESORES ENVIARON A CONSULTA -->
+  <div id="produccionRaiz"></div>
+
   <div class="card">
     <h2>Clientes que me asignaron los asesores</h2>
     <p class="sub">Créditos que los asesores te marcaron como su analista (o de los asesores que tienes asignados y no eligieron a nadie más). Cuentan como operación tuya cuando se desembolsan. Los radicados son los que están en trámite; los desembolsados son los del mes elegido abajo.</p>
@@ -194,6 +197,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 <script src="movil.js"></script>
 <script src="config.js?v=20261117"></script>
 <script src="ruleta.js"></script>
+<script src="produccion.js?v=20261201b"></script>
 <script>
 let PERFIL = null;
 let ENTIDADES = [];
@@ -242,6 +246,7 @@ async function iniciar(){
   document.getElementById('nombreAnalista').textContent = 'Hola, ' + PERFIL.nombre;
   document.getElementById('app').style.display = '';
   montarRuletaRanking(document.getElementById('ruletaRanking'), { perfilId: PERFIL.id });
+  montarProduccionAnalista(document.getElementById('produccionRaiz'), { analistaId: PERFIL.id });
 
   MES_SELECCIONADO = mesActualISO();
   const selMes = document.getElementById('selMes');

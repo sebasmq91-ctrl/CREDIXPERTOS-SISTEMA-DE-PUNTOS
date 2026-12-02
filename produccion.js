@@ -313,3 +313,84 @@ async function pdGuardarMeta(){
   if(error){ pdMsg('pdMsg2','No se pudo guardar: '+error.message, false); return; }
   PD.meta = v; pdRender(); pdMsg('pdMsg2','Meta guardada.', true);
 }
+
+/* =====================================================================
+   Vista de la ANALISTA: clientes que los asesores le enviaron a consulta
+   montarProduccionAnalista(elemento, { analistaId: PERFIL.id })
+   Ella marca si cada cliente pasó a radicado o a perdido (con el motivo).
+   ===================================================================== */
+const PA = { el:null, opts:{}, vista:'dia', fecha:null, filas:[], nombres:{}, ini:null, fin:null };
+
+async function montarProduccionAnalista(el, opts){
+  PA.el = el; PA.opts = opts || {}; PA.vista = 'dia'; PA.fecha = pdHoy();
+  el.innerHTML = '<div class="card"><p class="sub">Cargando…</p></div>';
+  await paCargar(); paRender();
+}
+async function paCargar(){
+  const r = pdRango(PA.vista, PA.fecha); PA.ini = r.ini; PA.fin = r.fin;
+  const [rP, rN] = await Promise.all([
+    supabase.from('produccion_diaria').select('*').eq('analista_id', PA.opts.analistaId).gte('fecha',PA.ini).lte('fecha',PA.fin).order('created_at'),
+    supabase.rpc('asesores_nombres'),
+  ]);
+  PA.filas = rP.data || [];
+  PA.nombres = {}; (rN.data||[]).forEach(a=>{ PA.nombres[a.id] = a.nombre; });
+}
+function paRender(){
+  const hoy = pdHoy(), c = pdCuenta(PA.filas);
+  const asesores = [...new Set(PA.filas.map(r=>r.asesor_id))];
+  const filasAs = asesores.map(id=>{ const k = pdCuenta(PA.filas.filter(r=>r.asesor_id===id));
+    return `<tr><td><b>${pdEsc(PA.nombres[id]||'—')}</b></td><td class="pd-celda">${k.n}</td><td>${k.con}</td><td>${k.rad}</td><td>${k.per}</td></tr>`; }).join('')
+    || '<tr><td colspan="5" style="text-align:center;color:var(--muted)">Ningún asesor te ha enviado clientes en este período.</td></tr>';
+  const lista = PA.filas.slice().sort((a,b)=> (a.resultado==='en_consulta'?0:1)-(b.resultado==='en_consulta'?0:1)).map(r=>`
+    <div class="pd-fila">
+      <div><b>${pdEsc(r.codigo_crm)}</b> · ${pdEsc(r.cliente||'Sin nombre')}${r.cedula?` <span class="sub">· ${pdEsc(r.cedula)}</span>`:''}
+        <span class="sub" style="margin-left:6px">Asesor: ${pdEsc(PA.nombres[r.asesor_id]||'—')} · ${pdEsc(PD_CANALES[r.canal]||r.canal)} · ${pdEsc(pdDia(r.fecha))}</span></div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <select class="pd-sel" onchange="paMarcar('${r.id}', this.value, document.getElementById('paMot_${r.id}').value)">
+          ${Object.keys(PD_RESULTADOS).map(k=>`<option value="${k}" ${r.resultado===k?'selected':''}>${PD_RESULTADOS[k]}</option>`).join('')}</select>
+        <input class="pd-mot" id="paMot_${r.id}" type="text" placeholder="Motivo si se perdió" value="${pdEsc(r.motivo||'')}"
+          onchange="paMarcar('${r.id}', this.parentNode.querySelector('select').value, this.value)">
+      </div></div>`).join('') || '<p class="sub">Sin clientes en este período.</p>';
+  PA.el.innerHTML = `
+    <div class="card">
+      <h2>Clientes que me enviaron los asesores</h2>
+      <p class="sub">Clientes que ya enviaron toda la información y te asignaron para consulta. Marca cuáles pasaron a radicado y cuáles se perdieron, con el motivo.</p>
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+        <div class="pd-vista">
+          <button class="${PA.vista==='dia'?'on':''}" onclick="paVista('dia')">Día</button>
+          <button class="${PA.vista==='semana'?'on':''}" onclick="paVista('semana')">Semana</button>
+          <button class="${PA.vista==='mes'?'on':''}" onclick="paVista('mes')">Mes</button>
+        </div>
+        <button class="btn btn-ghost" onclick="paMover(-1)">&larr; Anterior</button>
+        <button class="btn btn-ghost" onclick="paMover(1)">Siguiente &rarr;</button>
+        <button class="btn btn-ghost" onclick="paIr('${hoy}')">Hoy</button>
+      </div>
+      <div style="font-weight:700;text-transform:capitalize;margin:6px 0 10px">${pdEsc(pdEtiqueta(PA.vista,{ini:PA.ini,fin:PA.fin}))}</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <span class="pd-tag" style="font-size:13px">Recibidos: ${c.n}</span>
+        <span class="pd-tag" style="font-size:13px">En consulta: ${c.con}</span>
+        <span class="pd-tag pd-ok" style="font-size:13px">Radicados: ${c.rad} (${pdPct(c.rad,c.n)})</span>
+        <span class="pd-tag pd-no" style="font-size:13px">Perdidos: ${c.per} (${pdPct(c.per,c.n)})</span>
+      </div>
+      <div style="overflow-x:auto"><table>
+        <thead><tr><th>Asesor</th><th>Enviados a ti</th><th>En consulta</th><th>Radicados</th><th>Perdidos</th></tr></thead>
+        <tbody>${filasAs}</tbody></table></div>
+      <h3 style="margin:18px 0 6px;font-size:14px">Clientes</h3>
+      ${lista}
+    </div>`;
+}
+async function paVista(v){ PA.vista = v; await paCargar(); paRender(); }
+async function paIr(iso){ PA.fecha = iso; await paCargar(); paRender(); }
+async function paMover(n){
+  const d = pdParse(PA.fecha);
+  if(PA.vista==='dia') PA.fecha = pdSumar(PA.fecha, n);
+  else if(PA.vista==='semana') PA.fecha = pdSumar(PA.fecha, 7*n);
+  else PA.fecha = pdISO(new Date(d.getFullYear(), d.getMonth()+n, 1, 12));
+  await paCargar(); paRender();
+}
+async function paMarcar(id, resultado, motivo){
+  const { error } = await supabase.rpc('analista_marcar_resultado', { p_id:id, p_resultado:resultado, p_motivo:(motivo||'').trim() || null });
+  if(error){ alert('No se pudo guardar: '+error.message); await paCargar(); paRender(); return; }
+  const r = PA.filas.find(x=>x.id===id); if(r){ r.resultado = resultado; r.motivo = (motivo||'').trim() || null; }
+  paRender();
+}
