@@ -202,8 +202,8 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 
 <script src="config.js?v=20261117"></script>
 <script src="asistencia.js"></script>
-<script src="produccion.js?v=20261201b"></script>
-<script src="gestion_vivo.js?v=20261202a"></script>
+<script src="produccion.js?v=20261202d"></script>
+<script src="gestion_vivo.js?v=20261202b"></script>
 <script src="ruleta.js"></script>
 <script>
 let PERFIL = null;
@@ -425,7 +425,7 @@ async function abrirGestion(){
   await montarGestionVivo(document.getElementById('gestionRaiz'));
 }
 async function abrirProduccion(){
-  await montarProduccion(document.getElementById('produccionRaiz'), { perfilId: PERFIL.id, puedeConfigurar: true });
+  await montarProduccion(document.getElementById('produccionRaiz'), { perfilId: PERFIL.id, puedeConfigurar: true, incluirDirecto: true, soloPropioDirecto: true });
 }
 async function abrirAsistencia(){
   await montarAsistencia(document.getElementById('asistenciaRaiz'), { puedeConfigurar:false, perfilId: PERFIL.id });

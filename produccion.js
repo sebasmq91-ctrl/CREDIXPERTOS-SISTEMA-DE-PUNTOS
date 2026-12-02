@@ -4,8 +4,8 @@
 //
 //   montarProduccion(elemento, opciones)
 //
-//   - Coordinador:  { perfilId: PERFIL.id, puedeConfigurar: true }
-//   - Admin:        { perfilId: PERFIL.id, puedeConfigurar: true }
+//   - Coordinador:  { perfilId: PERFIL.id, puedeConfigurar: true, incluirDirecto: true, soloPropioDirecto: true }
+//   - Admin:        { perfilId: PERFIL.id, puedeConfigurar: true, incluirDirecto: true }
 //   - Asesor:       { autoRegistro: true, asesorId: PERFIL.id, perfilId: PERFIL.id }
 //
 // Usa las mismas clases y variables de estilo que asistencia.js. No depende de otros archivos.
@@ -52,9 +52,32 @@ function pdEtiqueta(vista, r){
   .pd-celda{text-align:center;font-weight:700;}
   `;
   document.head.appendChild(s);
+  const p = document.createElement('style'); p.id = 'pdPrintStyle';
+  p.textContent = `
+  #pdPrintDoc{display:none;}
+  @media print{
+    @page{size:A4;margin:12mm;}
+    body.pd-imprimiendo > *:not(#pdPrintDoc){display:none !important;}
+    body.pd-imprimiendo #pdPrintDoc{display:block !important;}
+    body.pd-imprimiendo{background:#fff !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  }
+  #pdPrintDoc{font-family:Arial,Helvetica,sans-serif;color:#16293A;font-size:10pt;line-height:1.4;}
+  #pdPrintDoc .band{background:#16293A;color:#fff;padding:14px 18px;border-bottom:4px solid #1AD4E0;display:flex;justify-content:space-between;align-items:center;}
+  #pdPrintDoc .band img{height:34px;background:#fff;padding:5px 10px;border-radius:6px;}
+  #pdPrintDoc .band .t{text-align:right;} #pdPrintDoc .band .t b{display:block;font-size:15pt;} #pdPrintDoc .band .t span{font-size:9pt;color:#9FE7EE;}
+  #pdPrintDoc h3{font-size:9pt;letter-spacing:.1em;text-transform:uppercase;color:#0E6472;margin:16px 0 6px;border-left:4px solid #1AD4E0;padding-left:8px;break-after:avoid;}
+  #pdPrintDoc .kp{display:flex;gap:8px;margin-top:14px;} #pdPrintDoc .kp div{flex:1;border:1px solid #DDE5EA;border-radius:8px;padding:8px 10px;}
+  #pdPrintDoc .kp small{display:block;font-size:7.5pt;text-transform:uppercase;letter-spacing:.05em;color:#6B7A89;font-weight:700;} #pdPrintDoc .kp b{font-size:17pt;}
+  #pdPrintDoc table{width:100%;border-collapse:collapse;font-size:8.8pt;} #pdPrintDoc th{background:#16293A;color:#fff;text-align:left;padding:5px 7px;font-size:7.8pt;text-transform:uppercase;}
+  #pdPrintDoc td{padding:5px 7px;border-bottom:1px solid #E6EAEE;vertical-align:top;} #pdPrintDoc tr{break-inside:avoid;}
+  #pdPrintDoc tr.tt td{font-weight:700;background:#F2F7F9;}
+  #pdPrintDoc .nota{font-size:8pt;color:#6B7A89;margin-top:14px;}
+  #pdPrintDoc .ok{color:#1F9254;font-weight:700;} #pdPrintDoc .no{color:#C0392B;font-weight:700;}
+  `;
+  document.head.appendChild(p);
 })();
 
-const PD = { el:null, opts:{}, vista:'dia', fecha:null, asesores:[], analistas:[], filas:[], meta:0, festivos:new Set(), perfilId:null, ini:null, fin:null, autoN:0 };
+const PD = { el:null, opts:{}, vista:'dia', fecha:null, asesores:[], directos:[], analistas:[], filas:[], meta:0, festivos:new Set(), perfilId:null, ini:null, fin:null, autoN:0 };
 
 async function montarProduccion(el, opts){
   PD.el = el; PD.opts = opts || {}; PD.perfilId = PD.opts.perfilId || null;
@@ -73,12 +96,15 @@ async function pdCargar(){
   let qa = supabase.from('perfiles').select('id,nombre,analista_id').eq('rol','asesor').eq('activo',true).order('nombre');
   let qp = supabase.from('produccion_diaria').select('*').gte('fecha',PD.ini).lte('fecha',PD.fin).order('created_at');
   if((PD.opts.soloLectura || PD.opts.autoRegistro) && PD.opts.asesorId){ qa = qa.eq('id', PD.opts.asesorId); qp = qp.eq('asesor_id', PD.opts.asesorId); }
-  const [rA, rP, rM, rF, rN] = await Promise.all([
+  const qd = PD.opts.incluirDirecto ? supabase.from('perfiles').select('id,nombre,rol').in('rol',['admin','coordinador']).eq('activo',true).order('rol') : Promise.resolve({ data:[] });
+  const [rA, rP, rM, rF, rN, rD] = await Promise.all([
     qa, qp,
     supabase.from('parametros').select('valor').eq('clave','meta_diaria_consulta').maybeSingle(),
     supabase.from('festivos').select('fecha'),
     supabase.rpc('analistas_activas'),
+    qd,
   ]);
+  PD.directos = (rD.data || []).filter(p=> !PD.opts.soloPropioDirecto || p.id === PD.perfilId);   // el coordinador solo se ve a sí mismo
   PD.asesores = rA.data || [];
   PD.filas = rP.data || [];
   PD.meta = rM.data ? +rM.data.valor : 0;
@@ -115,6 +141,9 @@ function pdCuenta(filas){ return { n:filas.length, con:filas.filter(r=>r.resulta
 
 function pdRender(){
   const hoy = pdHoy(), auto = pdEsAuto(), gestor = pdEsGestor();
+  const asIds = new Set(PD.asesores.map(a=>a.id));
+  const filasAs = PD.filas.filter(r=>asIds.has(r.asesor_id));
+  const filasDir = PD.filas.filter(r=>!asIds.has(r.asesor_id));
   const habilesPeriodo = pdDiasHabiles(hoy);
   const metaPeriodo = PD.meta * habilesPeriodo.length;
 
@@ -128,7 +157,7 @@ function pdRender(){
       <p class="sub">Cuenta cuando el cliente ya envió toda la información para pasarlo al analista. El código del CRM no se puede repetir.${auto?' Registra cada cliente el mismo día. El coordinador lo verifica contra el CRM.':''}</p>
       ${auto && PD.fecha!==hoy ? '<div class="note">Solo puedes registrar clientes en el día de hoy. Cambia a la vista Día y pulsa "Hoy".</div>' : ''}
       <div class="grid3">
-        <div><label>Asesor</label><select id="pdAsesor" ${auto?'disabled':''} onchange="pdCambiaAsesor()">${PD.asesores.map(a=>`<option value="${a.id}">${pdEsc(a.nombre)}</option>`).join('')}</select></div>
+        <div><label>Asesor</label><select id="pdAsesor" ${auto?'disabled':''} onchange="pdCambiaAsesor()">${PD.asesores.map(a=>`<option value="${a.id}">${pdEsc(a.nombre)}</option>`).join('')}${PD.directos.length?`<optgroup label="Clientes directos (no cuentan a ningún asesor)">${PD.directos.map(a=>`<option value="${a.id}">${pdEsc(a.nombre)} (directo)</option>`).join('')}</optgroup>`:''}</select></div>
         <div><label>Analista que lo gestiona</label><select id="pdAnalista">${optsAnalista(PD.opts.analistaDefault || (ases0 && ases0.analista_id) || '')}</select></div>
         <div><label>Código del CRM</label><input type="text" id="pdCodigo" placeholder="Ej: OPP-08123"></div>
         <div><label>Cédula (para detectar la radicación)</label><input type="text" id="pdCedula" inputmode="numeric" placeholder="Opcional, recomendada"></div>
@@ -159,6 +188,7 @@ function pdRender(){
         <button class="btn btn-ghost" onclick="pdMover(1)">Siguiente &rarr;</button>
         <button class="btn btn-ghost" onclick="pdIr('${hoy}')">Hoy</button>
         <input type="date" id="pdFecha" value="${PD.fecha}" onchange="pdIr(this.value)" style="max-width:170px">
+        <button class="btn btn-primary" onclick="pdDescargar()">Descargar informe PDF</button>
       </div>
       <div style="font-weight:700;text-transform:capitalize;margin:6px 0 2px">${pdEsc(pdEtiqueta(PD.vista, rango))}</div>
       <div class="sub" style="margin:0 0 4px">${habilesPeriodo.length} día(s) hábil(es) transcurrido(s). Fines de semana y festivos no cuentan.</div>`;
@@ -177,7 +207,7 @@ function pdRender(){
       <td>${prom}</td><td>${diasMeta===null?'—':diasMeta+' de '+habilesPeriodo.length}</td>
       <td>${c.con}</td><td>${c.rad}</td><td>${c.per}</td><td>${pdPct(c.rad,c.n)}</td><td>${c.ver}</td></tr>`;
   }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--muted)">No hay asesores activos.</td></tr>';
-  const tot = pdCuenta(PD.filas);
+  const tot = pdCuenta(filasAs);
   const filaTotal = PD.asesores.length>1 ? `<tr style="font-weight:700;background:#F7FBFC"><td>Total</td><td class="pd-celda">${tot.n}</td><td>${metaPeriodo ? tot.n+' de '+(metaPeriodo*PD.asesores.length) : '—'}</td><td></td><td></td><td>${tot.con}</td><td>${tot.rad}</td><td>${tot.per}</td><td>${pdPct(tot.rad,tot.n)}</td><td>${tot.ver}</td></tr>` : '';
 
   // ---------- Matriz por día (semana) ----------
@@ -197,8 +227,8 @@ function pdRender(){
   // ---------- Detalle del día ----------
   let detalle = '';
   if(PD.vista==='dia'){
-    detalle = `<h3 style="margin:18px 0 6px;font-size:14px">Clientes del día</h3>` + (PD.filas.length ? PD.asesores.map(a=>{
-      const lista = PD.filas.filter(r=>r.asesor_id===a.id); if(!lista.length) return '';
+    detalle = `<h3 style="margin:18px 0 6px;font-size:14px">Clientes del día</h3>` + (PD.filas.length ? PD.asesores.concat(filasDir.length ? [{ id:'__directos', nombre:'Directos (sin asesor)' }] : []).map(a=>{
+      const lista = a.id==='__directos' ? filasDir : PD.filas.filter(r=>r.asesor_id===a.id); if(!lista.length) return '';
       return `<div style="padding:8px 0;border-bottom:1px solid var(--border)"><b>${pdEsc(a.nombre)}</b> <span class="sub">(${lista.length})</span>` + lista.map(r=>`
         <div class="pd-fila" style="padding-left:12px">
           <div><b>${pdEsc(r.codigo_crm)}</b> · ${pdEsc(r.cliente||'Sin nombre')}${r.cedula?` <span class="sub">· ${pdEsc(r.cedula)}</span>`:''}
@@ -219,6 +249,7 @@ function pdRender(){
     <div class="card" style="margin-top:18px">
       <h2>Rendimiento por asesor</h2>
       <p class="sub">Clientes listos para consulta y lo que pasó con ellos. Elige día, semana o mes.</p>
+      ${filasDir.length?`<div class="note" style="margin-top:0">Clientes directos (sin asesor) en este período: <b>${filasDir.length}</b>. No cuentan para ninguna meta de asesor, pero sí para la producción de la analista.</div>`:''}
       ${meta}${controles}
       <div style="overflow-x:auto;margin-top:8px"><table>
         <thead><tr><th>Asesor</th><th>Enviados</th><th>Cumplimiento de la meta</th><th>Promedio por día hábil</th><th>Días con meta</th><th>En consulta</th><th>Radicados</th><th>Perdidos</th><th>% radicados</th><th>Verificados</th></tr></thead>
@@ -269,7 +300,7 @@ async function pdMover(n){
 function pdCambiaAsesor(){
   const a = PD.asesores.find(x=>x.id===document.getElementById('pdAsesor').value);
   const sel = document.getElementById('pdAnalista');
-  if(a && sel) sel.value = a.analista_id || '';
+  if(sel) sel.value = a ? (a.analista_id || '') : '';   // directo: sin analista por defecto, hay que elegirla
 }
 async function pdAgregar(){
   const asesor_id = document.getElementById('pdAsesor').value;
@@ -279,6 +310,7 @@ async function pdAgregar(){
   const canal = document.getElementById('pdCanal').value;
   const analista_id = document.getElementById('pdAnalista').value || null;
   if(!asesor_id || !codigo){ pdMsg('pdMsg','Elige el asesor y escribe el código del CRM.', false); return; }
+  if(!PD.asesores.some(a=>a.id===asesor_id) && !analista_id){ pdMsg('pdMsg','Para un cliente directo, elige la analista que lo va a gestionar.', false); return; }
   const dia = pdEsAuto() ? pdHoy() : (PD.vista==='dia' ? PD.fecha : pdHoy());
   if(pdEsAuto() && PD.fecha !== pdHoy() && PD.vista==='dia'){ pdMsg('pdMsg','Solo puedes registrar clientes en el día de hoy.', false); return; }
   const { error } = await supabase.from('produccion_diaria').insert({
@@ -393,4 +425,97 @@ async function paMarcar(id, resultado, motivo){
   if(error){ alert('No se pudo guardar: '+error.message); await paCargar(); paRender(); return; }
   const r = PA.filas.find(x=>x.id===id); if(r){ r.resultado = resultado; r.motivo = (motivo||'').trim() || null; }
   paRender();
+}
+
+
+/* =====================================================================
+   Informe en PDF del período elegido (día, semana o mes)
+   Se abre el diálogo de impresión del navegador: elegir "Guardar como PDF".
+   ===================================================================== */
+function pdInformeHTML(){
+  const hoy = pdHoy(), auto = pdEsAuto();
+  const asIds = new Set(PD.asesores.map(a=>a.id));
+  const filasAs = PD.filas.filter(r=>asIds.has(r.asesor_id));
+  const filasDir = PD.filas.filter(r=>!asIds.has(r.asesor_id));
+  const hab = pdDiasHabiles(hoy), metaPer = PD.meta * hab.length;
+  const tot = pdCuenta(filasAs), todo = pdCuenta(PD.filas);
+  const nomOrigen = id => { const a = PD.asesores.find(x=>x.id===id); if(a) return a.nombre; const d = PD.directos.find(x=>x.id===id); return d ? d.nombre+' (directo)' : 'Directo'; };
+  const titulo = { dia:'Informe diario', semana:'Informe semanal', mes:'Informe mensual' }[PD.vista];
+  const etiqueta = pdEtiqueta(PD.vista, { ini:PD.ini, fin:PD.fin });
+  const pctMeta = metaPer && PD.asesores.length ? Math.round(100*tot.n/(metaPer*PD.asesores.length)) : null;
+
+  const kp = `<div class="kp">
+    <div><small>Enviados a consulta</small><b>${tot.n}</b></div>
+    <div><small>Cumplimiento de la meta</small><b>${pctMeta===null?'—':pctMeta+'%'}</b></div>
+    <div><small>Radicados</small><b class="ok">${tot.rad}</b></div>
+    <div><small>En consulta</small><b>${tot.con}</b></div>
+    <div><small>Perdidos</small><b class="no">${tot.per}</b></div></div>`;
+
+  // Gráfico: enviados por asesor contra la meta del período
+  const max = Math.max(1, metaPer, ...PD.asesores.map(a=>filasAs.filter(r=>r.asesor_id===a.id).length));
+  const filaH = 24, Wg = 640, Lg = 170, Rg = 40;
+  const graf = PD.asesores.map((a,i)=>{
+    const n = filasAs.filter(r=>r.asesor_id===a.id).length, w = (Wg-Lg-Rg)*n/max, y = i*filaH;
+    const ok = metaPer && n>=metaPer;
+    return `<text x="0" y="${y+16}" font-size="11" fill="#16293A">${pdEsc(a.nombre)}</text>
+      <rect x="${Lg}" y="${y+4}" width="${Math.max(2,w)}" height="14" rx="3" fill="${ok?'#1F9254':'#0E6472'}"/>
+      <text x="${Lg+Math.max(2,w)+6}" y="${y+16}" font-size="11" font-weight="700" fill="#16293A">${n}</text>`;
+  }).join('');
+  const xm = Lg + (Wg-Lg-Rg)*metaPer/max;
+  const lineaM = metaPer ? `<line x1="${xm}" x2="${xm}" y1="0" y2="${PD.asesores.length*filaH}" stroke="#C0392B" stroke-width="1.5" stroke-dasharray="5 3"/><text x="${xm}" y="${PD.asesores.length*filaH+13}" text-anchor="middle" font-size="10" fill="#C0392B" font-weight="700">Meta: ${metaPer}</text>` : '';
+  const grafico = `<svg viewBox="0 0 ${Wg} ${PD.asesores.length*filaH+18}" style="width:100%;height:auto">${graf}${lineaM}</svg>`;
+
+  const filasA = PD.asesores.map(a=>{
+    const mias = filasAs.filter(r=>r.asesor_id===a.id), c = pdCuenta(mias);
+    const dm = PD.meta ? hab.filter(x=>mias.filter(r=>r.fecha===x).length>=PD.meta).length : null;
+    return `<tr><td><b>${pdEsc(a.nombre)}</b></td><td>${c.n}</td><td>${metaPer?pdPct(c.n,metaPer):'—'}</td><td>${hab.length?(c.n/hab.length).toFixed(1).replace('.',','):'0'}</td><td>${dm===null?'—':dm+' de '+hab.length}</td><td>${c.con}</td><td>${c.rad}</td><td>${c.per}</td><td>${pdPct(c.rad,c.n)}</td></tr>`;
+  }).join('');
+  const tablaA = `<table><thead><tr><th>Asesor</th><th>Enviados</th><th>% de la meta</th><th>Prom. por día hábil</th><th>Días con meta</th><th>En consulta</th><th>Radicados</th><th>Perdidos</th><th>% radicados</th></tr></thead><tbody>${filasA}
+    <tr class="tt"><td>Total asesores</td><td>${tot.n}</td><td>${metaPer&&PD.asesores.length?pdPct(tot.n,metaPer*PD.asesores.length):'—'}</td><td></td><td></td><td>${tot.con}</td><td>${tot.rad}</td><td>${tot.per}</td><td>${pdPct(tot.rad,tot.n)}</td></tr></tbody></table>`;
+
+  // Evolución por día (semana y mes)
+  let porDia = '';
+  if(PD.vista!=='dia'){
+    const filasD = []; for(let x=PD.ini; x<=PD.fin && x<=hoy; x=pdSumar(x,1)){ if(!pdHabil(x)) continue;
+      const n = filasAs.filter(r=>r.fecha===x).length, mt = PD.meta*PD.asesores.length;
+      filasD.push(`<tr><td>${pdEsc(pdDia(x))}</td><td>${n}</td><td>${mt||'—'}</td><td>${mt?pdPct(n,mt):'—'}</td></tr>`); }
+    porDia = `<h3>Evolución por día</h3><table><thead><tr><th>Día</th><th>Enviados (asesores)</th><th>Meta del equipo</th><th>Cumplimiento</th></tr></thead><tbody>${filasD.join('')||'<tr><td colspan="4">Sin días hábiles transcurridos.</td></tr>'}</tbody></table>`;
+  }
+
+  // Analistas
+  let analistas = '';
+  if(!auto){
+    const ids = [...new Set(PD.analistas.map(a=>a.id).concat(PD.filas.map(r=>r.analista_id).filter(Boolean)))];
+    const ls = ids.map(id=>({ n:pdNombreAnalista(id), c:pdCuenta(PD.filas.filter(r=>r.analista_id===id)) }));
+    const sin = PD.filas.filter(r=>!r.analista_id); if(sin.length) ls.push({ n:'Sin analista', c:pdCuenta(sin) });
+    analistas = `<h3>Producción de analistas</h3><table><thead><tr><th>Analista</th><th>Recibidos</th><th>En consulta</th><th>Radicados</th><th>Perdidos</th><th>% radicados</th><th>% perdidos</th></tr></thead><tbody>${ls.map(x=>`<tr><td><b>${pdEsc(x.n)}</b></td><td>${x.c.n}</td><td>${x.c.con}</td><td>${x.c.rad}</td><td>${x.c.per}</td><td>${pdPct(x.c.rad,x.c.n)}</td><td>${pdPct(x.c.per,x.c.n)}</td></tr>`).join('')||'<tr><td colspan="7">Sin registros.</td></tr>'}</tbody></table>`;
+  }
+
+  const cn = Object.keys(PD_CANALES).map(k=>({ n:PD_CANALES[k], c:pdCuenta(PD.filas.filter(r=>r.canal===k)) })).filter(x=>x.c.n);
+  const canales = `<h3>Por canal de ingreso</h3><table><thead><tr><th>Canal</th><th>Enviados</th><th>Radicados</th><th>Perdidos</th><th>% radicados</th></tr></thead><tbody>${cn.map(x=>`<tr><td>${pdEsc(x.n)}</td><td>${x.c.n}</td><td>${x.c.rad}</td><td>${x.c.per}</td><td>${pdPct(x.c.rad,x.c.n)}</td></tr>`).join('')||'<tr><td colspan="5">Sin registros.</td></tr>'}</tbody></table>`;
+
+  const det = PD.filas.slice().sort((a,b)=> a.fecha.localeCompare(b.fecha) || (a.created_at||'').localeCompare(b.created_at||''));
+  const detalle = `<h3>Detalle de clientes (${det.length})</h3><table><thead><tr><th>Fecha</th><th>Código</th><th>Cliente</th><th>Asesor</th>${auto?'':'<th>Analista</th>'}<th>Canal</th><th>Resultado</th><th>Motivo</th></tr></thead><tbody>${det.map(r=>`<tr><td>${pdEsc(pdDia(r.fecha))}</td><td>${pdEsc(r.codigo_crm)}</td><td>${pdEsc(r.cliente||'—')}</td><td>${pdEsc(nomOrigen(r.asesor_id))}</td>${auto?'':`<td>${pdEsc(pdNombreAnalista(r.analista_id))}</td>`}<td>${pdEsc(PD_CANALES[r.canal]||r.canal)}</td><td>${pdEsc(PD_RESULTADOS[r.resultado])}</td><td>${pdEsc(r.motivo||'')}</td></tr>`).join('')||'<tr><td colspan="8">Sin clientes en este período.</td></tr>'}</tbody></table>`;
+
+  const dirNota = filasDir.length ? `<p class="nota"><b>Clientes directos:</b> ${filasDir.length} cliente(s) sin asesor (mercado natural). No cuentan para ninguna meta de asesor, pero sí para la analista, y aparecen en las tablas de analistas, canales y detalle.</p>` : '';
+
+  return `<div class="band"><img src="logo-credixpertos.png" alt="Credixpertos"><div class="t"><b>${titulo} de gestión</b><span>${pdEsc(etiqueta)}</span></div></div>
+    ${kp}
+    <h3>Enviados a consulta por asesor</h3>${grafico}
+    <h3>Rendimiento por asesor</h3>${tablaA}
+    ${porDia}${analistas}${canales}${dirNota}
+    ${detalle}
+    <p class="nota">Listo para consulta: el cliente ya envió toda la información para pasarlo al analista. ${PD.meta?`Meta diaria: ${PD.meta} por asesor por día hábil (${hab.length} día(s) hábil(es) transcurrido(s) en el período).`:'Meta diaria sin definir.'} Informe generado el ${new Date().toLocaleString('es-CO')}.</p>`;
+}
+function pdDescargar(){
+  let doc = document.getElementById('pdPrintDoc');
+  if(!doc){ doc = document.createElement('div'); doc.id = 'pdPrintDoc'; document.body.appendChild(doc); }
+  doc.innerHTML = pdInformeHTML();
+  const tituloAntes = document.title;
+  const nombre = { dia:'diario', semana:'semanal', mes:'mensual' }[PD.vista];
+  document.title = 'Informe_gestion_'+nombre+'_'+PD.ini + (PD.vista==='dia' ? '' : '_a_'+PD.fin);
+  document.body.classList.add('pd-imprimiendo');
+  const limpiar = ()=>{ document.body.classList.remove('pd-imprimiendo'); document.title = tituloAntes; window.removeEventListener('afterprint', limpiar); };
+  window.addEventListener('afterprint', limpiar);
+  setTimeout(()=>window.print(), 150);   // da tiempo a que el logo cargue
 }
