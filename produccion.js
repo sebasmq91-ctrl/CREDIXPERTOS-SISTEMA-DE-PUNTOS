@@ -7,7 +7,8 @@
 //
 //   - Coordinador:  montarProduccion(el, { perfilId: PERFIL.id })
 //   - Admin:        montarProduccion(el, { perfilId: PERFIL.id, puedeConfigurar: true })
-//   - Asesor:       montarProduccion(el, { soloLectura: true, asesorId: PERFIL.id })
+//   - Asesor:       montarProduccion(el, { autoRegistro: true, asesorId: PERFIL.id, perfilId: PERFIL.id })
+//                   (registra sus propios clientes del día; el coordinador los verifica contra el CRM)
 //
 // Usa las mismas clases y variables de estilo que asistencia.js.
 // No depende de asistencia.js.
@@ -56,7 +57,7 @@ async function pdCargar(){
   const fin = pdISO(new Date(d.getFullYear(), d.getMonth()+1, 0, 12));
   let qa = supabase.from('perfiles').select('id,nombre').eq('rol','asesor').eq('activo',true).order('nombre');
   let qp = supabase.from('produccion_diaria').select('*').gte('fecha',ini).lte('fecha',fin).order('created_at');
-  if(PD.opts.soloLectura && PD.opts.asesorId){ qa = qa.eq('id', PD.opts.asesorId); qp = qp.eq('asesor_id', PD.opts.asesorId); }
+  if((PD.opts.soloLectura || PD.opts.autoRegistro) && PD.opts.asesorId){ qa = qa.eq('id', PD.opts.asesorId); qp = qp.eq('asesor_id', PD.opts.asesorId); }
   const [rA, rP, rM, rF] = await Promise.all([
     qa, qp,
     supabase.from('parametros').select('valor').eq('clave','meta_diaria_consulta').maybeSingle(),
@@ -73,7 +74,7 @@ function pdHabil(iso){ return !pdFinde(iso) && !PD.festivos.has(iso); }
 function pdNombre(id){ const a = PD.asesores.find(x=>x.id===id); return a ? a.nombre : '—'; }
 
 function pdRender(){
-  const f = PD.fecha, hoy = pdHoy(), ro = !!PD.opts.soloLectura;
+  const f = PD.fecha, hoy = pdHoy(), auto = !!PD.opts.autoRegistro, ro = !!PD.opts.soloLectura || auto;
   const habil = pdHabil(f);
   const delDia = PD.filas.filter(r=>r.fecha===f);
   const conteo = id => delDia.filter(r=>r.asesor_id===id).length;
@@ -88,7 +89,8 @@ function pdRender(){
         <div><b>${pdEsc(r.codigo_crm)}</b> · ${pdEsc(r.cliente||'Sin nombre')}
           <span class="pd-tag" style="margin-left:6px">${pdEsc(PD_CANALES[r.canal]||r.canal)}</span></div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-          ${ro ? `<span class="pd-tag ${r.resultado==='radicado'?'pd-ok':(r.resultado==='perdido'?'pd-no':'')}">${PD_RESULTADOS[r.resultado]}</span>${r.motivo?` <span class="sub">${pdEsc(r.motivo)}</span>`:''}` : `
+          ${ro ? `<span class="pd-tag ${r.resultado==='radicado'?'pd-ok':(r.resultado==='perdido'?'pd-no':'')}">${PD_RESULTADOS[r.resultado]}</span>${r.verificado?' <span class="pd-tag pd-ok">Verificado</span>':' <span class="pd-tag">Por verificar</span>'}${r.motivo?` <span class="sub">${pdEsc(r.motivo)}</span>`:''}${(auto && !r.verificado)?` <a href="#" onclick="pdBorrar('${r.id}');return false" style="color:#991B1B;font-size:12px;text-decoration:none">Quitar</a>`:''}` : `
+          <label style="display:flex;align-items:center;gap:4px;margin:0;font-size:11px;text-transform:none;letter-spacing:0"><input type="checkbox" style="width:auto" ${r.verificado?'checked':''} onchange="pdVerificar('${r.id}', this.checked)"> Verificado en CRM</label>
           <select class="pd-sel" onchange="pdResultado('${r.id}', this.value)">
             ${Object.keys(PD_RESULTADOS).map(k=>`<option value="${k}" ${r.resultado===k?'selected':''}>${PD_RESULTADOS[k]}</option>`).join('')}
           </select>
@@ -109,12 +111,13 @@ function pdRender(){
   const aviso0 = !PD.meta ? `<div class="note" style="margin-top:8px">La meta diaria todavía no está definida. La fija el administrador abajo.</div>` : '';
 
   // Formulario (solo coordinador y admin)
-  const form = ro ? '' : `
+  const form = PD.opts.soloLectura ? '' : `
     <div class="card">
-      <h2>Registrar cliente listo para consulta</h2>
-      <p class="sub">Cuenta cuando el cliente ya envió toda la información para pasarlo al analista. El código del CRM no se puede repetir.</p>
+      <h2>${auto?'Mis clientes listos para consulta':'Registrar cliente listo para consulta'}</h2>
+      <p class="sub">Cuenta cuando el cliente ya envió toda la información para pasarlo al analista. El código del CRM no se puede repetir.${auto?' Registra cada cliente el mismo día. El coordinador lo verifica contra el CRM.':''}</p>
+      ${auto && f!==hoy ? '<div class="note">Solo puedes registrar clientes en el día de hoy. Pulsa "Hoy" abajo.</div>' : ''}
       <div class="grid3">
-        <div><label>Asesor</label><select id="pdAsesor">${PD.asesores.map(a=>`<option value="${a.id}">${pdEsc(a.nombre)}</option>`).join('')}</select></div>
+        <div><label>Asesor</label><select id="pdAsesor" ${auto?'disabled':''}>${PD.asesores.map(a=>`<option value="${a.id}">${pdEsc(a.nombre)}</option>`).join('')}</select></div>
         <div><label>Código del CRM</label><input type="text" id="pdCodigo" placeholder="Ej: OPP-08123"></div>
         <div><label>Cliente (opcional)</label><input type="text" id="pdCliente" placeholder="Nombre"></div>
         <div><label>Canal de ingreso</label><select id="pdCanal">${Object.keys(PD_CANALES).map(k=>`<option value="${k}">${PD_CANALES[k]}</option>`).join('')}</select></div>
@@ -132,7 +135,7 @@ function pdRender(){
     const per = mias.filter(r=>r.resultado==='perdido').length;
     const prom = diasHab.length ? (mias.length/diasHab.length).toFixed(1).replace('.',',') : '0';
     return `<tr><td><b>${pdEsc(a.nombre)}</b></td><td>${mias.length}</td><td>${prom}</td>
-      <td>${PD.meta ? dias+' de '+diasHab.length : '—'}</td><td>${rad}</td><td>${per}</td><td>${pdPct(rad,mias.length)}</td></tr>`;
+      <td>${PD.meta ? dias+' de '+diasHab.length : '—'}</td><td>${rad}</td><td>${per}</td><td>${pdPct(rad,mias.length)}</td><td>${mias.filter(r=>r.verificado).length}</td></tr>`;
   }).join('');
   const canales = Object.keys(PD_CANALES).map(k=>{
     const n = PD.filas.filter(r=>r.canal===k).length;
@@ -166,7 +169,7 @@ function pdRender(){
       <h2>Resumen del mes</h2>
       <p class="sub">Del 1 de ${pdParse(PD.ini).toLocaleDateString('es-CO',{month:'long',year:'numeric'})} hasta hoy. Los días hábiles no incluyen fines de semana ni festivos.</p>
       <div style="overflow-x:auto"><table>
-        <thead><tr><th>Asesor</th><th>Clientes enviados</th><th>Promedio por día hábil</th><th>Días con meta cumplida</th><th>Radicados</th><th>Perdidos</th><th>% radicados</th></tr></thead>
+        <thead><tr><th>Asesor</th><th>Clientes enviados</th><th>Promedio por día hábil</th><th>Días con meta cumplida</th><th>Radicados</th><th>Perdidos</th><th>% radicados</th><th>Verificados</th></tr></thead>
         <tbody>${filasMes}</tbody></table></div>
       <div style="margin-top:12px">${canales || '<span class="sub">Sin registros este mes.</span>'}</div>
     </div>
@@ -190,6 +193,7 @@ async function pdAgregar(){
   const cliente = document.getElementById('pdCliente').value.trim() || null;
   const canal = document.getElementById('pdCanal').value;
   if(!asesor_id || !codigo){ pdMsg('pdMsg','Elige el asesor y escribe el código del CRM.', false); return; }
+  if(PD.opts.autoRegistro && PD.fecha !== pdHoy()){ pdMsg('pdMsg','Solo puedes registrar clientes en el día de hoy.', false); return; }
   const { error } = await supabase.from('produccion_diaria').insert({
     fecha: PD.fecha, asesor_id, codigo_crm: codigo, cliente, canal, registrado_por: PD.perfilId });
   if(error){
@@ -202,6 +206,12 @@ async function pdResultado(id, valor){
   const { error } = await supabase.from('produccion_diaria').update({ resultado: valor }).eq('id', id);
   if(error){ alert('No se pudo guardar: '+error.message); return; }
   const r = PD.filas.find(x=>x.id===id); if(r) r.resultado = valor;
+  pdRender();
+}
+async function pdVerificar(id, valor){
+  const { error } = await supabase.from('produccion_diaria').update({ verificado: !!valor }).eq('id', id);
+  if(error){ alert('No se pudo guardar: '+error.message); await pdCargar(); pdRender(); return; }
+  const r = PD.filas.find(x=>x.id===id); if(r) r.verificado = !!valor;
   pdRender();
 }
 async function pdMotivo(id, texto){
