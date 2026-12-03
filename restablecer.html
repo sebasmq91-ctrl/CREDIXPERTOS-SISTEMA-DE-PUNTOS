@@ -41,6 +41,6 @@ async function guardar(e){
   if(error){ m.innerHTML = '<span class="err">No se pudo guardar: '+error.message+'</span>'; return; }
   await supabase.auth.signOut();
   document.getElementById('f').style.display = 'none';
-  m.innerHTML = '<span class="ok">Clave guardada. Ya puedes entrar con tu correo y la clave nueva.</span><br><br><a href="index.html">Ir a iniciar sesión</a>';
+  m.innerHTML = '<span class="ok">Clave guardada. Ya puedes entrar con tu correo y la clave nueva.</span><br><br><a href="login.html">Ir a iniciar sesión</a>';
 }
 </script></body></html>
