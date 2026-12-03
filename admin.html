@@ -916,7 +916,7 @@ async function cambiarClaveUsuario(id, nombre){
   if(clave === null) return;
   if(clave.trim() === ''){
     if(!confirm('¿Enviar a '+nombre+' un correo con el enlace para crear su clave?')) return;
-    const r = await llamarCambiarClave({ usuario_id:id, accion:'enlace' });
+    const r = await llamarCambiarClave({ usuario_id:id, accion:'enlace', redirect_to: new URL('restablecer.html', location.href).href });
     alert(r.ok ? 'Enlace enviado a '+r.email+'.' : 'No se pudo enviar: '+(r.error||''));
     return;
   }
