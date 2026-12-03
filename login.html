@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
+<script>
+// Enlace de recuperación de clave: se manda a la página donde se crea la clave nueva.
+if (location.hash.indexOf('type=recovery') !== -1) location.replace('restablecer.html' + location.hash);
+</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Ingresar · Credixpertos</title>
