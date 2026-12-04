@@ -426,7 +426,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
       <div class="dos"><label>Cliente</label><input type="text" id="cmCliente"></div>
       <div><label>Cédula</label><input type="text" id="cmCedula"></div>
       <div><label>Monto</label><input type="text" inputmode="decimal" id="cmMonto" onblur="reformatearInputDinero(this)"></div>
-      <div><label>Entidad</label><select id="cmEntidad"></select></div>
+      <div><label>Entidad</label><select id="cmEntidad" onchange="cmCCVisible()"></select></div>
       <div><label>Origen</label><select id="cmOrigen"></select></div>
       <div class="dos"><label>Titular (a quién le cuenta el crédito)</label><select id="cmTitular"></select></div>
       <div><label>Analista que lo gestionó</label><select id="cmGestion"></select></div>
@@ -434,6 +434,19 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
         <select id="cmEstado" onchange="cmEstadoCambio()"><option value="radicado">Radicado (pendiente)</option><option value="desembolsado">Desembolsado</option></select></div>
       <div><label>Fecha de radicación</label><input type="date" id="cmFRad"></div>
       <div><label>Fecha de desembolso</label><input type="date" id="cmFDes"></div>
+    </div>
+    <div id="cmCCBox" style="display:none;margin-top:16px;border:1px solid #BFE6CF;background:#F3FBF6;border-radius:12px;padding:14px 16px">
+      <label style="display:flex;gap:8px;align-items:center;text-transform:none;font-size:13px;color:var(--text);cursor:pointer">
+        <input type="checkbox" id="cmEsCC" style="width:auto;margin:0" onchange="cmCCCambio()"> <b>Compra de cartera: desembolsa en dos partes (cartera y excedente)</b></label>
+      <div id="cmCCCampos" style="display:none;margin-top:12px">
+        <div class="cm-grid" style="grid-template-columns:repeat(4,1fr)">
+          <div><label>Monto de la cartera</label><input type="text" inputmode="decimal" id="cmMontoCart" onblur="reformatearInputDinero(this);cmCCSuma()"></div>
+          <div><label>Fecha desembolso cartera</label><input type="date" id="cmFDesCart"></div>
+          <div><label>Monto del excedente</label><input type="text" inputmode="decimal" id="cmMontoExc" onblur="reformatearInputDinero(this);cmCCSuma()"></div>
+          <div><label>Fecha desembolso excedente</label><input type="date" id="cmFDesExc"></div>
+        </div>
+        <div class="sub" style="margin-top:8px">Deja la fecha vacía mientras esa parte no se haya desembolsado. La comisión de cada parte cuenta en el mes en que se desembolsó, en proporción a su monto. El monto total del crédito es la suma de las dos partes.</div>
+      </div>
     </div>
     <div class="sub" id="cmAviso" style="margin-top:12px"></div>
     <div class="row-actions" style="justify-content:space-between;margin-top:16px">
@@ -1372,7 +1385,7 @@ async function renderConsolidado(){
     const rol = c.perfiles?.rol, des = c.estado==='desembolsado';
     const proy = des ? '' : ' <span style="color:var(--muted);font-weight:400;font-size:11px">(proy.)</span>';
     return `<tr onclick="abrirCredito('${c.id}')">
-      <td><div class="cc-nom">${esc(c.cliente||'Sin nombre')}</div><div class="cc-sub">CC ${esc(c.cedula_cliente||'—')}</div></td>
+      <td><div class="cc-nom">${esc(c.cliente||'Sin nombre')}</div><div class="cc-sub">CC ${esc(c.cedula_cliente||'—')}${c.tramo ? ` <span class="rol-chip ${c.tramo==='cartera'?'asesor':'oficina_aliada'}">${c.tramo==='cartera'?'Parte cartera':'Parte excedente'}</span>` : ''}</div></td>
       <td><div class="cc-nom" style="font-size:13px">${esc(c.perfiles?.nombre||'—')}<span class="rol-chip ${rol||''}">${esc(ETIQUETA_ROL_CONS[rol]||rol||'—')}</span></div>${c.gestion?.nombre ? `<div class="cc-sub">Gestionó ${esc(c.gestion.nombre)}</div>` : ''}</td>
       <td><div class="cc-nom" style="font-size:13px">${esc(c.entidades?.nombre||'—')}</div><div class="cc-sub">${c.origen ? esc(NOMBRES_ORIGEN[c.origen]||c.origen) : '—'}</div></td>
       <td style="text-align:right;font-weight:700">${fmtMoney(parseMonto(c.monto))}</td>
@@ -1385,12 +1398,14 @@ async function renderConsolidado(){
 }
 
 /* ---------- Ficha del crédito (ventana emergente) ---------- */
-let CM_ID = null;
+let CM_ID = null, CM_GRUPO = [];
+function esSudameris(entidadId){ const e = ENTIDADES.find(x=>x.id===entidadId); return !!(e && /sudameris/i.test(e.nombre||'')); }
 async function abrirCredito(id){
   const c = CONSOLIDADO_CREDITOS.find(x=>x.id===id); if(!c) return;
-  CM_ID = id;
+  CM_ID = id; CM_GRUPO = [];
+  if(c.grupo_id){ const { data } = await supabase.from('creditos').select('*').eq('grupo_id', c.grupo_id); CM_GRUPO = data || []; }
   const des = c.estado==='desembolsado';
-  document.getElementById('cmEstadoTag').textContent = des ? 'Desembolsado' : 'Radicado · pendiente de desembolso';
+  document.getElementById('cmEstadoTag').textContent = (c.tramo ? (c.tramo==='cartera'?'Parte cartera · ':'Parte excedente · ') : '') + (des ? 'Desembolsado' : 'Radicado · pendiente de desembolso');
   document.getElementById('cmTitulo').textContent = c.cliente || 'Sin nombre';
   document.getElementById('cmSub').textContent = 'CC ' + (c.cedula_cliente||'—') + ' · ' + (c.entidades?.nombre||'—');
   document.getElementById('cmCliente').value = c.cliente || '';
@@ -1407,6 +1422,19 @@ async function abrirCredito(id){
   document.getElementById('cmFRad').value = c.fecha_radicado || '';
   document.getElementById('cmFDes').value = c.fecha_desembolso || '';
   cmEstadoCambio();
+
+  // Compra de cartera (Sudameris): dos partes
+  const parteC = CM_GRUPO.find(x=>x.tramo==='cartera') || (c.tramo==='cartera' ? c : null);
+  const parteE = CM_GRUPO.find(x=>x.tramo==='excedente') || (c.tramo==='excedente' ? c : null);
+  const enGrupo = CM_GRUPO.length > 0 || !!c.tramo;
+  document.getElementById('cmEsCC').checked = enGrupo || !!c.compra_cartera;
+  document.getElementById('cmEsCC').disabled = enGrupo;   // una vez dividido en dos partes, no se vuelve a juntar
+  document.getElementById('cmMontoCart').value = fmtMoney(parseMonto(parteC ? parteC.monto : c.monto));
+  document.getElementById('cmFDesCart').value = parteC ? (parteC.fecha_desembolso||'') : (c.fecha_desembolso||'');
+  document.getElementById('cmMontoExc').value = parteE ? fmtMoney(parseMonto(parteE.monto)) : '';
+  document.getElementById('cmFDesExc').value = parteE ? (parteE.fecha_desembolso||'') : '';
+  cmCCVisible();
+
   const tarifas = await cargarPuntosEntidadOrigen(), cfg = await configVigente();
   const f = consMonedaFila(c, tarifas, cfg, cfg ? cfg.valor_punto : 0);
   document.getElementById('cmComTit').textContent = fmtMoney(f.comisionTitular) + (des ? '' : ' (proy.)');
@@ -1416,42 +1444,103 @@ async function abrirCredito(id){
     ? 'Este crédito es de un mes ya cerrado. Si cambias el monto, la entidad, el titular o las fechas, el cierre de ese mes se recalcula.' : '';
   document.getElementById('creditoOverlay').style.display = 'flex';
 }
-function cerrarCredito(){ document.getElementById('creditoOverlay').style.display = 'none'; CM_ID = null; }
+function cerrarCredito(){ document.getElementById('creditoOverlay').style.display = 'none'; CM_ID = null; CM_GRUPO = []; }
 function cmEstadoCambio(){
   const des = document.getElementById('cmEstado').value === 'desembolsado';
-  const f = document.getElementById('cmFDes'); f.disabled = !des;
-  if(des && !f.value) f.value = hoyISO();
+  const f = document.getElementById('cmFDes'); f.disabled = !des || cmCCActivo();
+  if(des && !f.value && !cmCCActivo()) f.value = hoyISO();
   if(!des) f.value = '';
+}
+// ---- Compra de cartera ----
+function cmCCActivo(){ return document.getElementById('cmEsCC').checked && document.getElementById('cmCCBox').style.display !== 'none'; }
+function cmCCVisible(){
+  const sud = esSudameris(document.getElementById('cmEntidad').value);
+  const c = CONSOLIDADO_CREDITOS.find(x=>x.id===CM_ID);
+  const yaDividido = !!(c && (c.tramo || CM_GRUPO.length));
+  document.getElementById('cmCCBox').style.display = (sud || yaDividido) ? '' : 'none';
+  cmCCCambio();
+}
+function cmCCCambio(){
+  const on = cmCCActivo();
+  document.getElementById('cmCCCampos').style.display = on ? '' : 'none';
+  document.getElementById('cmMonto').readOnly = on;
+  document.getElementById('cmEstado').disabled = on;
+  cmEstadoCambio();
+  if(on) cmCCSuma();
+}
+function cmCCSuma(){
+  if(!cmCCActivo()) return;
+  const t = parseMonto(document.getElementById('cmMontoCart').value) + parseMonto(document.getElementById('cmMontoExc').value || '0');
+  document.getElementById('cmMonto').value = fmtMoney(t);
 }
 async function cmGuardar(){
   const c = CONSOLIDADO_CREDITOS.find(x=>x.id===CM_ID); if(!c) return;
-  const estado = document.getElementById('cmEstado').value;
   const fRad = document.getElementById('cmFRad').value || null;
-  const fDes = estado==='desembolsado' ? (document.getElementById('cmFDes').value || null) : null;
-  const monto = parseMonto(document.getElementById('cmMonto').value);
-  if(!(monto > 0)){ alert('El monto debe ser mayor que cero.'); return; }
-  if(estado==='desembolsado' && !fDes){ alert('Pon la fecha de desembolso.'); return; }
-  if(fRad && fDes && fDes < fRad){ alert('La fecha de desembolso no puede ser anterior a la de radicación.'); return; }
-  if(fDes && fDes.slice(0,7) > mesActualISO()){ alert('No puedes poner un desembolso en un mes futuro.'); return; }
-  const cambios = {
+  const comunes = {
     cliente: document.getElementById('cmCliente').value.trim(),
     cedula_cliente: document.getElementById('cmCedula').value.trim(),
-    monto, entidad_id: document.getElementById('cmEntidad').value,
+    entidad_id: document.getElementById('cmEntidad').value,
     origen: document.getElementById('cmOrigen').value || null,
     titular_id: document.getElementById('cmTitular').value,
     analista_gestion_id: document.getElementById('cmGestion').value || null,
-    estado, fecha_radicado: fRad, fecha_desembolso: fDes,
+    fecha_radicado: fRad,
   };
-  if(estado === 'radicado') cambios.puntos_calculados = 0;
-  const mesesAfectados = new Set();
-  if(c.estado==='desembolsado' && c.fecha_desembolso) mesesAfectados.add(c.fecha_desembolso.slice(0,7));
-  if(estado==='desembolsado' && fDes) mesesAfectados.add(fDes.slice(0,7));
-  const btn = document.getElementById('cmGuardarBtn'); btn.disabled = true; btn.textContent = 'Guardando…';
-  const { error } = await supabase.from('creditos').update(cambios).eq('id', CM_ID);
+  const validaFecha = (f, etiqueta)=>{
+    if(!f) return true;
+    if(fRad && f < fRad){ alert('La fecha de desembolso de '+etiqueta+' no puede ser anterior a la de radicación.'); return false; }
+    if(f.slice(0,7) > mesActualISO()){ alert('No puedes poner un desembolso de '+etiqueta+' en un mes futuro.'); return false; }
+    return true;
+  };
+  const btn = document.getElementById('cmGuardarBtn');
+  const meses = new Set();
+  const marcaMes = r => { if(r && r.estado==='desembolsado' && r.fecha_desembolso) meses.add(r.fecha_desembolso.slice(0,7)); };
+  let error = null;
+
+  if(cmCCActivo()){
+    // ---------- Compra de cartera en dos partes ----------
+    const mC = parseMonto(document.getElementById('cmMontoCart').value), mE = parseMonto(document.getElementById('cmMontoExc').value || '0');
+    const fC = document.getElementById('cmFDesCart').value || null, fE = document.getElementById('cmFDesExc').value || null;
+    if(!(mC > 0)){ alert('Escribe el monto de la cartera.'); return; }
+    if(mE < 0){ alert('El monto del excedente no puede ser negativo.'); return; }
+    if(fE && !(mE > 0)){ alert('Pusiste fecha de desembolso del excedente pero no su monto.'); return; }
+    if(!validaFecha(fC,'la cartera') || !validaFecha(fE,'el excedente')) return;
+    const grupo = CM_GRUPO.length ? CM_GRUPO : [c];
+    const A = grupo.find(x=>x.tramo==='cartera') || grupo.find(x=>!x.tramo) || c;
+    const B = grupo.find(x=>x.tramo==='excedente' && x.id!==A.id) || null;
+    const gid = A.grupo_id || (crypto.randomUUID ? crypto.randomUUID() : null);
+    const parte = (tramo, monto, f) => ({ ...comunes, compra_cartera:true, tramo, grupo_id:gid, monto, estado: f ? 'desembolsado' : 'radicado', fecha_desembolso: f, ...(f ? {} : { puntos_calculados:0 }) });
+    marcaMes(A); marcaMes(B);
+    btn.disabled = true; btn.textContent = 'Guardando…';
+    const filaA = parte('cartera', mC, fC); marcaMes(filaA);
+    let r = await supabase.from('creditos').update(filaA).eq('id', A.id); error = r.error;
+    if(!error && mE > 0){
+      const filaB = parte('excedente', mE, fE); marcaMes(filaB);
+      r = B ? await supabase.from('creditos').update(filaB).eq('id', B.id)
+            : await supabase.from('creditos').insert({ ...filaB, estado: fE ? 'desembolsado' : 'radicado' });
+      error = r.error;
+    } else if(!error && B){
+      r = await supabase.from('creditos').delete().eq('id', B.id); error = r.error;   // quitaron el excedente
+    }
+  } else {
+    // ---------- Crédito normal (una sola parte) ----------
+    const estado = document.getElementById('cmEstado').value;
+    const fDes = estado==='desembolsado' ? (document.getElementById('cmFDes').value || null) : null;
+    const monto = parseMonto(document.getElementById('cmMonto').value);
+    if(!(monto > 0)){ alert('El monto debe ser mayor que cero.'); return; }
+    if(estado==='desembolsado' && !fDes){ alert('Pon la fecha de desembolso.'); return; }
+    if(!validaFecha(fDes,'este crédito')) return;
+    const cambios = { ...comunes, monto, estado, fecha_desembolso: fDes, compra_cartera:false };
+    if(estado === 'radicado') cambios.puntos_calculados = 0;
+    marcaMes(c);
+    const nuevo = { estado, fecha_desembolso: fDes }; marcaMes(nuevo);
+    btn.disabled = true; btn.textContent = 'Guardando…';
+    const r = await supabase.from('creditos').update(cambios).eq('id', CM_ID); error = r.error;
+  }
+
   btn.disabled = false; btn.textContent = 'Guardar cambios';
-  if(error){ alert('No se pudo guardar: '+error.message); return; }
+  if(error){ alert('No se pudo guardar: '+error.message+(/tramo|grupo_id|compra_cartera/.test(error.message) ? '\n\n¿Ya ejecutaste el SQL 32 en Supabase?' : '')); return; }
   const recalculados = [];
-  for(const m of mesesAfectados){
+  for(const m of meses){
     if(m < mesActualISO()){
       try{ if(await recalcularCierre(m)) recalculados.push(m); }
       catch(e){ console.error(e); alert('El crédito quedó guardado, pero no se pudo recalcular el cierre de '+m+': '+e.message); }
@@ -1464,11 +1553,17 @@ async function cmGuardar(){
 }
 async function cmEliminar(){
   const c = CONSOLIDADO_CREDITOS.find(x=>x.id===CM_ID); if(!c) return;
-  if(!confirm('¿Eliminar el crédito de '+(c.cliente||'este cliente')+'? Esto no se puede deshacer.')) return;
-  const mes = c.estado==='desembolsado' && c.fecha_desembolso ? c.fecha_desembolso.slice(0,7) : null;
-  const { error } = await supabase.from('creditos').delete().eq('id', CM_ID);
+  const grupo = CM_GRUPO.length > 1 ? CM_GRUPO : [c];
+  let aBorrar = [c];
+  if(grupo.length > 1){
+    const todo = confirm('Este crédito de compra de cartera tiene dos partes (cartera y excedente).\n\nAceptar: eliminar LAS DOS partes.\nCancelar: elegir otra opción.');
+    if(todo) aBorrar = grupo;
+    else if(!confirm('¿Eliminar solo esta parte ('+(c.tramo==='excedente'?'excedente':'cartera')+')? No se puede deshacer.')) return;
+  } else if(!confirm('¿Eliminar el crédito de '+(c.cliente||'este cliente')+'? Esto no se puede deshacer.')) return;
+  const meses = new Set(aBorrar.filter(x=>x.estado==='desembolsado' && x.fecha_desembolso).map(x=>x.fecha_desembolso.slice(0,7)));
+  const { error } = await supabase.from('creditos').delete().in('id', aBorrar.map(x=>x.id));
   if(error){ alert('No se pudo eliminar: '+error.message); return; }
-  if(mes && mes < mesActualISO()){ try{ await recalcularCierre(mes); }catch(e){ console.error(e); } }
+  for(const m of meses){ if(m < mesActualISO()){ try{ await recalcularCierre(m); }catch(e){ console.error(e); } } }
   cerrarCredito();
   await cargarSeguimiento();
   await cargarConsolidado();
