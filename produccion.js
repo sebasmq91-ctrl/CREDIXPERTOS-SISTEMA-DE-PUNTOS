@@ -68,6 +68,7 @@ function pdEtiqueta(vista, r){
   .sla-pill.con{background:#FDF3D8;color:#8A6D23;} .sla-pill.rad{background:#E4F7EC;color:#1F9254;} .sla-pill.per{background:#FEE2E2;color:#991B1B;}
   .sla-pill.hoy{background:#E6FBFC;color:#0a5c6e;} .sla-pill.rez{background:#FDF3D8;color:#8A6D23;} .sla-pill.venc{background:#991B1B;color:#fff;}
   .sla-nota{grid-column:1/-1;background:#F4F8FA;border-left:3px solid #1AD4E0;border-radius:6px;padding:6px 10px;font-size:12px;color:var(--text);} .sla-nota b{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:#0E6472;margin-right:6px;} .sla-nota input{width:100%;font-family:inherit;font-size:12px;padding:6px 8px;border:1px solid var(--border);border-radius:8px;margin-top:4px;}
+  .sla-res{border-top:1px solid var(--border);} .sla-res summary{cursor:pointer;padding:9px 14px;font-size:12px;font-weight:700;color:#1F9254;background:#F3FBF6;list-style:none;} .sla-res summary::-webkit-details-marker{display:none;}
   .sla-barra{height:7px;background:#E6EAEE;border-radius:99px;overflow:hidden;margin-top:4px;} .sla-barra i{display:block;height:100%;border-radius:99px;}
   @media(max-width:760px){.sla-fila{grid-template-columns:1fr 1fr;}}
   `;
@@ -209,7 +210,9 @@ function pdSlaPanelHTML(pend, resHoy, nombreAnalista, nombreAsesor, porAnalista,
     const p = pend.filter(r=>(porAnalista ? (r.analista_id||'') : '')===id || !porAnalista);
     const h = resHoy.filter(r=>(porAnalista ? (r.analista_id||'') : '')===id || !porAnalista);
     const ver = p.filter(r=>pdSlaInfo(r,ahora).venc).length, rez = p.filter(r=>r.fecha<hoy).length;
-    const filas = p.concat(h).map(r=>pdSlaFilaHTML(r, ahora, nombreAsesor, editable)).join('') || '<div class="sla-fila"><div class="s" style="grid-column:1/-1">Sin clientes pendientes.</div></div>';
+    const filasP = p.map(r=>pdSlaFilaHTML(r, ahora, nombreAsesor, editable)).join('') || '<div class="sla-fila"><div class="s" style="grid-column:1/-1">Sin clientes pendientes.</div></div>';
+    const filasR = h.length ? `<details class="sla-res"><summary>Resueltos hoy (${h.length}) · ver</summary>${h.map(r=>pdSlaFilaHTML(r, ahora, nombreAsesor, editable)).join('')}</details>` : '';
+    const filas = filasP + filasR;
     const titulo = porAnalista ? (id ? nombreAnalista(id) : 'Sin analista asignada') : 'Mis clientes';
     return `<div class="sla-an"><header><b>${pdEsc(titulo)}</b><div class="chips">
       <span class="sla-pill con">${p.length} en consulta</span>
