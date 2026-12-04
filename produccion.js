@@ -67,6 +67,7 @@ function pdEtiqueta(vista, r){
   .sla-pill{display:inline-block;border-radius:999px;padding:3px 10px;font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;}
   .sla-pill.con{background:#FDF3D8;color:#8A6D23;} .sla-pill.rad{background:#E4F7EC;color:#1F9254;} .sla-pill.per{background:#FEE2E2;color:#991B1B;}
   .sla-pill.hoy{background:#E6FBFC;color:#0a5c6e;} .sla-pill.rez{background:#FDF3D8;color:#8A6D23;} .sla-pill.venc{background:#991B1B;color:#fff;}
+  .sla-nota{grid-column:1/-1;background:#F4F8FA;border-left:3px solid #1AD4E0;border-radius:6px;padding:6px 10px;font-size:12px;color:var(--text);} .sla-nota b{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:#0E6472;margin-right:6px;} .sla-nota input{width:100%;font-family:inherit;font-size:12px;padding:6px 8px;border:1px solid var(--border);border-radius:8px;margin-top:4px;}
   .sla-barra{height:7px;background:#E6EAEE;border-radius:99px;overflow:hidden;margin-top:4px;} .sla-barra i{display:block;height:100%;border-radius:99px;}
   @media(max-width:760px){.sla-fila{grid-template-columns:1fr 1fr;}}
   `;
@@ -175,7 +176,7 @@ function pdSlaInfo(r, ahora){
   const h = pdHorasHabiles(creado, fin);
   return { h, venc: h > PD_SLA_HORAS, rez: false, pct: Math.min(100, 100*h/PD_SLA_HORAS), resuelto:true };
 }
-function pdSlaFilaHTML(r, ahora, nombreAsesor){
+function pdSlaFilaHTML(r, ahora, nombreAsesor, editable){
   const i = pdSlaInfo(r, ahora);
   const est = { en_consulta:['con','En consulta'], radicado:['rad','Radicado'], perdido:['per','Perdido'] }[r.resultado] || ['con', r.resultado];
   const color = i.venc ? '#991B1B' : (i.pct > 60 ? '#C99A2E' : '#1F9254');
@@ -188,9 +189,12 @@ function pdSlaFilaHTML(r, ahora, nombreAsesor){
     <div class="s">Asesor: ${pdEsc(nombreAsesor(r.asesor_id))}<br>Enviado ${pdEsc(pdDia(r.fecha))}</div>
     <div><span class="sla-pill ${est[0]}">${est[1]}</span></div>
     <div>${marca}<div class="s" style="margin-top:3px">${tiempo}</div><div class="sla-barra"><i style="width:${i.pct}%;background:${color}"></i></div></div>
+    ${editable
+      ? `<div class="sla-nota"><b>Mi nota</b><input type="text" placeholder="Escribe aquí una nota o comentario sobre este cliente" value="${pdEsc(r.motivo||'')}" onchange="paNota('${r.id}', this.value)"></div>`
+      : (r.motivo ? `<div class="sla-nota"><b>Nota de la analista</b>${pdEsc(r.motivo)}</div>` : '')}
   </div>`;
 }
-function pdSlaPanelHTML(pend, resHoy, nombreAnalista, nombreAsesor, porAnalista){
+function pdSlaPanelHTML(pend, resHoy, nombreAnalista, nombreAsesor, porAnalista, editable){
   const ahora = new Date(), hoy = pdHoy();
   const info = pend.map(r=>({ r, i:pdSlaInfo(r, ahora) }));
   const nHoy = info.filter(x=>!x.i.rez).length, nRez = info.filter(x=>x.i.rez).length, nVen = info.filter(x=>x.i.venc).length;
@@ -205,7 +209,7 @@ function pdSlaPanelHTML(pend, resHoy, nombreAnalista, nombreAsesor, porAnalista)
     const p = pend.filter(r=>(porAnalista ? (r.analista_id||'') : '')===id || !porAnalista);
     const h = resHoy.filter(r=>(porAnalista ? (r.analista_id||'') : '')===id || !porAnalista);
     const ver = p.filter(r=>pdSlaInfo(r,ahora).venc).length, rez = p.filter(r=>r.fecha<hoy).length;
-    const filas = p.concat(h).map(r=>pdSlaFilaHTML(r, ahora, nombreAsesor)).join('') || '<div class="sla-fila"><div class="s" style="grid-column:1/-1">Sin clientes pendientes.</div></div>';
+    const filas = p.concat(h).map(r=>pdSlaFilaHTML(r, ahora, nombreAsesor, editable)).join('') || '<div class="sla-fila"><div class="s" style="grid-column:1/-1">Sin clientes pendientes.</div></div>';
     const titulo = porAnalista ? (id ? nombreAnalista(id) : 'Sin analista asignada') : 'Mis clientes';
     return `<div class="sla-an"><header><b>${pdEsc(titulo)}</b><div class="chips">
       <span class="sla-pill con">${p.length} en consulta</span>
@@ -366,7 +370,7 @@ function pdRender(){
     const nomAs = id => { const a = PD.asesores.find(x=>x.id===id); if(a) return a.nombre; const d = PD.directos.find(x=>x.id===id); return d ? d.nombre+' (directo)' : 'Directo'; };
     sla = `<div class="card" style="margin-top:18px">
       <h2>Clientes con cada analista y tiempo en consulta</h2>
-      <p class="sub">Todo lo que sigue en consulta, de cualquier día, más lo que se resolvió hoy. El tiempo cuenta solo horas hábiles (sin fines de semana ni festivos) y la alerta roja sale cuando un cliente lleva más de ${PD_SLA_HORAS} horas sin resolverse. Lo de días anteriores aparece como rezagado.</p>
+      <p class="sub">Todo lo que sigue en consulta, de cualquier día, más lo que se resolvió hoy. El tiempo cuenta solo horas hábiles (sin fines de semana ni festivos) y la alerta roja sale cuando un cliente lleva más de ${PD_SLA_HORAS} horas sin resolverse. Lo de días anteriores aparece como rezagado. Debajo de cada cliente verás la nota o comentario que dejó la analista.</p>
       ${pdSlaPanelHTML(PD.pend, PD.resHoy, pdNombreAnalista, nomAs, true)}
     </div>`;
   }
@@ -502,12 +506,12 @@ function paRender(){
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <select class="pd-sel" onchange="paMarcar('${r.id}', this.value, document.getElementById('paMot_${r.id}').value)">
           ${Object.keys(PD_RESULTADOS).map(k=>`<option value="${k}" ${r.resultado===k?'selected':''}>${PD_RESULTADOS[k]}</option>`).join('')}</select>
-        <input class="pd-mot" id="paMot_${r.id}" type="text" placeholder="Motivo si se perdió" value="${pdEsc(r.motivo||'')}"
+        <input class="pd-mot" id="paMot_${r.id}" type="text" placeholder="Nota o motivo (lo ve el coordinador)" value="${pdEsc(r.motivo||'')}"
           onchange="paMarcar('${r.id}', this.parentNode.querySelector('select').value, this.value)">
       </div></div>`).join('') || '<p class="sub">Sin clientes en este período.</p>';
   const slaMio = `<div class="card" style="margin-bottom:18px"><h2>Mis clientes pendientes y tiempo en consulta</h2>
       <p class="sub">Todo lo que tienes en consulta, de cualquier día. Si un cliente lleva más de ${PD_SLA_HORAS} horas hábiles sin resolverse, sale en rojo. Lo de días anteriores aparece como rezagado.</p>
-      ${pdSlaPanelHTML(PA.pend||[], PA.resHoy||[], ()=>'', id=>PA.nombres[id]||'—', false)}</div>`;
+      ${pdSlaPanelHTML(PA.pend||[], PA.resHoy||[], ()=>'', id=>PA.nombres[id]||'—', false, true)}</div>`;
   PA.el.innerHTML = slaMio + `
     <div class="card">
       <h2>Clientes que me enviaron los asesores</h2>
@@ -543,6 +547,12 @@ async function paMover(n){
   if(PA.vista==='dia') PA.fecha = pdSumar(PA.fecha, n);
   else if(PA.vista==='semana') PA.fecha = pdSumar(PA.fecha, 7*n);
   else PA.fecha = pdISO(new Date(d.getFullYear(), d.getMonth()+n, 1, 12));
+  await paCargar(); paRender();
+}
+async function paNota(id, texto){
+  const r = (PA.pend||[]).concat(PA.resHoy||[], PA.filas).find(x=>x.id===id); if(!r) return;
+  const { error } = await supabase.rpc('analista_marcar_resultado', { p_id:id, p_resultado:r.resultado, p_motivo:(texto||'').trim() || null });
+  if(error){ alert('No se pudo guardar la nota: '+error.message); return; }
   await paCargar(); paRender();
 }
 async function paMarcar(id, resultado, motivo){
