@@ -134,6 +134,7 @@ async function pdCargar(){
   PD.autoN = 0;
   if(pdEsGestor()) await pdAutoRadicados();
   await pdCargarSla();
+  await pdCargarMensajes();
 }
 
 // ---------- SLA de analistas: todo lo que sigue en consulta (de cualquier día) + lo resuelto hoy ----------
@@ -402,7 +403,7 @@ function pdRender(){
   }).join('');
   const bloqueCanales = canales ? `<div class="card" style="margin-top:18px"><h2>Por canal de ingreso</h2><p class="sub">Clientes enviados a consulta en este período.</p>${canales}</div>` : '';
 
-  PD.el.innerHTML = form + rendimiento + sla + analistas + bloqueCanales;
+  PD.el.innerHTML = form + rendimiento + sla + analistas + bloqueCanales + pdMensajesHTML();
 }
 
 function pdMsg(id, texto, ok){
@@ -494,6 +495,7 @@ async function paCargar(){
     supabase.from('festivos').select('fecha'),
   ]);
   PA.pend = rE.data || []; PA.resHoy = rH.error ? [] : (rH.data || []);
+  if(typeof bvCargarTextos==='function') await bvCargarTextos();
   PD.festivos = new Set((rF.data||[]).map(x=>x.fecha));
 }
 function paRender(){
@@ -515,7 +517,8 @@ function paRender(){
   const slaMio = `<div class="card" style="margin-bottom:18px"><h2>Mis clientes pendientes y tiempo en consulta</h2>
       <p class="sub">Todo lo que tienes en consulta, de cualquier día. Si un cliente lleva más de ${PD_SLA_HORAS} horas hábiles sin resolverse, sale en rojo. Lo de días anteriores aparece como rezagado.</p>
       ${pdSlaPanelHTML(PA.pend||[], PA.resHoy||[], ()=>'', id=>PA.nombres[id]||'—', false, true)}</div>`;
-  PA.el.innerHTML = slaMio + `
+  const saludo = (typeof bienvenidaAnalistaHTML==='function') ? bienvenidaAnalistaHTML(PA.opts.nombre, PA.pend||[], PA.resHoy||[], PA.nombres) : '';
+  PA.el.innerHTML = saludo + slaMio + `
     <div class="card">
       <h2>Clientes que me enviaron los asesores</h2>
       <p class="sub">Clientes que ya enviaron toda la información y te asignaron para consulta. Marca cuáles pasaron a radicado y cuáles se perdieron, con el motivo.</p>
@@ -656,4 +659,58 @@ function pdDescargar(){
   const limpiar = ()=>{ document.body.classList.remove('pd-imprimiendo'); document.title = tituloAntes; window.removeEventListener('afterprint', limpiar); };
   window.addEventListener('afterprint', limpiar);
   setTimeout(()=>window.print(), 150);   // da tiempo a que el logo cargue
+}
+
+
+/* =====================================================================
+   Mensajes del saludo diario (solo administrador): se editan aquí y los
+   ven los asesores y las analistas en su panel.
+   ===================================================================== */
+PD.msgTextos = null;
+function pdMensajesHTML(){
+  if(!PD.opts.editarMensajes || typeof BV_DEFAULT === 'undefined') return '';
+  const t = PD.msgTextos || {};
+  const lista = (k) => ((Array.isArray(t[k]) && t[k].length) ? t[k] : BV_DEFAULT[k]).join('\n');
+  const ta = (id, valor, filas) => `<textarea id="${id}" rows="${filas}" style="width:100%;font-family:inherit;font-size:13px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;resize:vertical">${pdEsc(valor)}</textarea>`;
+  return `<div class="card" style="margin-top:18px">
+    <h2>Mensajes del saludo diario</h2>
+    <p class="sub">Lo que ven los asesores y las analistas al entrar a su panel. Escribe una frase por línea: cada día se muestra una distinta. Los recordatorios salen todos los días, completos.</p>
+    <div class="grid2">
+      <div><label>Frases de apertura · asesores (una por línea)</label>${ta('msgAperturaAsesor', lista('aperturaAsesor'), 4)}</div>
+      <div><label>Frases de apertura · analistas (una por línea)</label>${ta('msgAperturaAnalista', lista('aperturaAnalista'), 4)}</div>
+    </div>
+    <div style="margin-top:14px"><label>Recordatorios para los asesores (uno por línea)</label>${ta('msgRecordatorios', lista('recordatoriosAsesor'), 5)}</div>
+    <div class="grid2" style="margin-top:14px">
+      <div><label>Aviso especial para asesores (opcional)</label>${ta('msgAvisoAsesor', t.avisoAsesor||'', 3)}</div>
+      <div><label>Aviso especial para analistas (opcional)</label>${ta('msgAvisoAnalista', t.avisoAnalista||'', 3)}</div>
+    </div>
+    <div class="note">Los avisos salen resaltados arriba en el saludo y se quedan hasta que los borres. Úsalos para algo puntual, por ejemplo "Hoy cierre de mes: todos a radicar".</div>
+    <div class="row-actions"><button class="btn btn-primary" onclick="pdGuardarMensajes()">Guardar mensajes</button>
+      <button class="btn btn-ghost" onclick="pdRestaurarMensajes()">Volver a los mensajes originales</button></div>
+    <div class="msg" id="pdMsgBienv" style="display:none"></div>
+  </div>`;
+}
+async function pdCargarMensajes(){
+  if(!PD.opts.editarMensajes) return;
+  const { data } = await supabase.from('mensajes_bienvenida').select('textos').maybeSingle();
+  PD.msgTextos = (data && data.textos) || {};
+}
+async function pdGuardarMensajes(){
+  const lineas = id => document.getElementById(id).value.split('\n').map(x=>x.trim()).filter(Boolean);
+  const textos = {
+    aperturaAsesor: lineas('msgAperturaAsesor'), aperturaAnalista: lineas('msgAperturaAnalista'),
+    recordatoriosAsesor: lineas('msgRecordatorios'),
+    avisoAsesor: document.getElementById('msgAvisoAsesor').value.trim(),
+    avisoAnalista: document.getElementById('msgAvisoAnalista').value.trim(),
+  };
+  const { error } = await supabase.rpc('fijar_mensajes_bienvenida', { p_textos: textos });
+  if(error){ pdMsg('pdMsgBienv', 'No se pudo guardar (¿ya ejecutaste el SQL 33?): '+error.message, false); return; }
+  PD.msgTextos = textos;
+  pdMsg('pdMsgBienv', 'Guardado. Los asesores y las analistas lo verán al abrir o actualizar su panel (se refresca cada minuto).', true);
+}
+async function pdRestaurarMensajes(){
+  if(!confirm('¿Volver a los mensajes originales? Se borran tus frases, recordatorios y avisos.')) return;
+  const { error } = await supabase.rpc('fijar_mensajes_bienvenida', { p_textos: {} });
+  if(error){ pdMsg('pdMsgBienv', 'No se pudo restaurar: '+error.message, false); return; }
+  PD.msgTextos = {}; pdRender();
 }

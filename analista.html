@@ -197,7 +197,8 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 <script src="movil.js"></script>
 <script src="config.js?v=20261117"></script>
 <script src="ruleta.js"></script>
-<script src="produccion.js?v=20261204c"></script>
+<script src="produccion.js?v=20261206c"></script>
+<script src="bienvenida.js?v=20261206c"></script>
 <script>
 let PERFIL = null;
 let ENTIDADES = [];
@@ -246,7 +247,7 @@ async function iniciar(){
   document.getElementById('nombreAnalista').textContent = 'Hola, ' + PERFIL.nombre;
   document.getElementById('app').style.display = '';
   montarRuletaRanking(document.getElementById('ruletaRanking'), { perfilId: PERFIL.id });
-  montarProduccionAnalista(document.getElementById('produccionRaiz'), { analistaId: PERFIL.id });
+  montarProduccionAnalista(document.getElementById('produccionRaiz'), { analistaId: PERFIL.id, nombre: PERFIL.nombre });
 
   MES_SELECCIONADO = mesActualISO();
   const selMes = document.getElementById('selMes');
