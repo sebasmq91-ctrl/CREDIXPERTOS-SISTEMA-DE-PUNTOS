@@ -74,6 +74,9 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 
   <div id="ruletaRanking"></div>
 
+  <!-- ALERTA: clientes que la analista ya radicó -->
+  <div id="alertaRadicados"></div>
+
   <!-- CLIENTES LISTOS PARA CONSULTA -->
   <div id="produccionRaiz"></div>
 
@@ -195,7 +198,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 <script src="movil.js"></script>
 <script src="config.js?v=20261117"></script>
 <script src="ruleta.js"></script>
-<script src="produccion.js?v=20261204c"></script>
+<script src="produccion.js?v=20261206a"></script>
 <script>
 let PERFIL = null;
 let ENTIDADES = [];
@@ -265,6 +268,7 @@ async function iniciar(){
   document.getElementById('ccCuenta').value = CC.cuenta || '';
 
   await renderTodo();
+  setInterval(cargarAlertaRadicados, 60000);
 }
 
 // Trae la tarifa vigente de cada entidad+origen — solo para MOSTRAR una
@@ -313,11 +317,54 @@ function estimarPuntos(entidadId, origen, monto){
   return millonesExactos(monto) * tarifa;
 }
 
+// ---------- Alerta: clientes que la analista ya radicó y que falta terminar de registrar ----------
+let PEND_RAD = [];
+function normNombre(t){ return String(t||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,''); }
+async function cargarAlertaRadicados(){
+  const caja = document.getElementById('alertaRadicados'); if(!caja) return;
+  const desde = new Date(); desde.setDate(desde.getDate()-45);
+  const [rP, rC] = await Promise.all([
+    supabase.from('produccion_diaria').select('*').eq('asesor_id', PERFIL.id).eq('resultado','radicado').gte('fecha', pdISO(desde)).order('fecha',{ascending:false}),
+    supabase.from('creditos').select('cliente,cedula_cliente').eq('titular_id', PERFIL.id).limit(3000),
+  ]);
+  const cedulas = new Set(), nombres = new Set();
+  (rC.data||[]).forEach(c=>{ const d = pdDig(c.cedula_cliente); if(d) cedulas.add(d); const n = normNombre(c.cliente); if(n) nombres.add(n); });
+  PEND_RAD = (rP.data||[]).filter(r=>{
+    const d = pdDig(r.cedula);
+    return d ? !cedulas.has(d) : !nombres.has(normNombre(r.cliente));
+  });
+  if(!PEND_RAD.length){ caja.innerHTML = ''; return; }
+  let nombresAn = {}; try{ (ANALISTAS||[]).forEach(a=>{ nombresAn[a.id] = a.nombre; }); }catch(e){}
+  caja.innerHTML = `<div class="card" style="border:2px solid #E3A008;background:#FFFBEB">
+    <h2 style="color:#92400E">Tienes ${PEND_RAD.length} cliente(s) radicado(s) por la analista</h2>
+    <p class="sub" style="color:#7A4A0A"><b>Qué te toca:</b> entra al CRM, valida la <b>entidad</b>, el <b>valor</b> y el <b>origen</b> de cada cliente y termina de registrarlo en tus créditos radicados. Así queda en tu sistema de puntos. Cuando lo registres con su cédula, esta alerta desaparece sola.</p>
+    ${PEND_RAD.map(r=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 0;border-top:1px solid #F3E2B3">
+      <div><b>${pdEsc(r.cliente||'Sin nombre')}</b> <span class="sub">· ${pdEsc(r.cedula||'sin cédula')} · enviado ${pdEsc(pdDia(r.fecha))}${r.analista_id && nombresAn[r.analista_id] ? ' · analista '+pdEsc(nombresAn[r.analista_id]) : ''}</span>
+        ${r.motivo ? `<div style="font-size:12px;margin-top:3px;background:#fff;border-left:3px solid #1AD4E0;padding:4px 8px;border-radius:6px"><b style="font-size:10.5px;text-transform:uppercase;color:#0E6472">Nota de la analista</b> ${pdEsc(r.motivo)}</div>` : ''}</div>
+      <button class="btn btn-primary" onclick="registrarDesdeAnalista('${r.id}')">Registrar en mis créditos</button>
+    </div>`).join('')}
+  </div>`;
+}
+async function registrarDesdeAnalista(id){
+  const r = PEND_RAD.find(x=>x.id===id); if(!r) return;
+  const { error } = await supabase.from('creditos').insert({
+    titular_id: PERFIL.id, cliente: r.cliente||'', cedula_cliente: r.cedula||'', monto:0,
+    entidad_id: ENTIDADES[0]?.id || null, origen:'mercado_natural', estado:'radicado', fecha_radicado: hoyISO(),
+    analista_gestion_id: r.analista_id || null,
+  });
+  if(error){ alert('No se pudo crear el registro: '+error.message); return; }
+  await renderTodo();
+  const tabla = document.getElementById('radBody');
+  if(tabla){ tabla.scrollIntoView({ behavior:'smooth', block:'center' }); }
+  alert('Listo: el cliente quedó en tus créditos radicados. Ahora valida en el CRM y completa la entidad, el monto y el origen.');
+}
+
 async function renderTodo(){
   const { data: radicados } = await supabase.from('creditos').select('*')
     .eq('titular_id', PERFIL.id).eq('estado', 'radicado').order('created_at');
   RADICADOS_ACTUALES = radicados || [];
   renderRadicados(radicados || []);
+  await cargarAlertaRadicados();
 
   await renderMes();
 }
