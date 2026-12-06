@@ -192,7 +192,10 @@ function pdSlaFilaHTML(r, ahora, nombreAsesor, editable){
     <div><span class="sla-pill ${est[0]}">${est[1]}</span></div>
     <div>${marca}<div class="s" style="margin-top:3px">${tiempo}</div><div class="sla-barra"><i style="width:${i.pct}%;background:${color}"></i></div></div>
     ${editable
-      ? `<div class="sla-nota"><b>Mi nota</b><input type="text" placeholder="Escribe aquí una nota o comentario sobre este cliente" value="${pdEsc(r.motivo||'')}" onchange="paNota('${r.id}', this.value)"></div>`
+      ? `<div class="sla-nota"><b>Mi nota</b><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <select class="pd-sel" style="width:auto;font-weight:700" title="Resultado del cliente" onchange="paMarcar('${r.id}', this.value, document.getElementById('slaNota_${r.id}').value)">
+            ${Object.keys(PD_RESULTADOS).map(k=>`<option value="${k}" ${r.resultado===k?'selected':''}>${k==='en_consulta'?'En consulta (pendiente)':PD_RESULTADOS[k]}</option>`).join('')}</select>
+          <input type="text" id="slaNota_${r.id}" style="flex:1;min-width:220px" placeholder="Escribe aquí una nota o comentario sobre este cliente" value="${pdEsc(r.motivo||'')}" onchange="paNota('${r.id}', this.value)"></div></div>`
       : (r.motivo ? `<div class="sla-nota"><b>Nota de la analista</b>${pdEsc(r.motivo)}</div>` : '')}
     ${(r.resultado==='perdido' && (r.causales||[]).length) ? `<div class="sla-nota"><b>Causales</b>${r.causales.map(pdEsc).join(' · ')}</div>` : ''}
   </div>`;
@@ -573,7 +576,7 @@ async function paNota(id, texto){
   await paCargar(); paRender();
 }
 async function paMarcar(id, resultado, motivo){
-  const prev = PA.filas.find(x=>x.id===id);
+  const prev = (PA.pend||[]).concat(PA.resHoy||[], PA.filas).find(x=>x.id===id);
   if(resultado==='perdido' && (!prev || prev.resultado!=='perdido') && typeof abrirModalPerdido==='function'){
     abrirModalPerdido(id, { motivo:(motivo||'').trim(), onCancel:()=>paRender(), onDone: async()=>{ await paCargar(); paRender(); } });
     return;
@@ -584,8 +587,7 @@ async function paMarcar(id, resultado, motivo){
   }
   const { error } = await supabase.rpc('analista_marcar_resultado', { p_id:id, p_resultado:resultado, p_motivo:(motivo||'').trim() || null });
   if(error){ alert('No se pudo guardar: '+error.message); await paCargar(); paRender(); return; }
-  const r = PA.filas.find(x=>x.id===id); if(r){ r.resultado = resultado; r.motivo = (motivo||'').trim() || null; }
-  paRender();
+  await paCargar(); paRender();
 }
 
 
