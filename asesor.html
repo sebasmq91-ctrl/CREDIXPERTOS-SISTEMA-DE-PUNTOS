@@ -77,6 +77,9 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   <!-- SALUDO DEL DÍA Y PASO A PASO -->
   <div id="bienvenidaRaiz"></div>
 
+  <!-- BIBLIOTECA DE OBJECIONES -->
+  <div id="bibliotecaRaiz"></div>
+
   <!-- ALERTA: clientes que la analista ya radicó -->
   <div id="alertaRadicados"></div>
 
@@ -201,8 +204,9 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 <script src="movil.js"></script>
 <script src="config.js?v=20261117"></script>
 <script src="ruleta.js?v=20261206d"></script>
-<script src="produccion.js?v=20261206c"></script>
+<script src="produccion.js?v=20261206e"></script>
 <script src="bienvenida.js?v=20261206c"></script>
+<script src="biblioteca.js?v=20261206e"></script>
 <script>
 let PERFIL = null;
 let ENTIDADES = [];
@@ -274,6 +278,7 @@ async function iniciar(){
   await renderTodo();
   setInterval(cargarAlertaRadicados, 60000);
   montarBienvenidaAsesor(document.getElementById('bienvenidaRaiz'), PERFIL);
+  montarBiblioteca(document.getElementById('bibliotecaRaiz'));
 }
 
 // Trae la tarifa vigente de cada entidad+origen — solo para MOSTRAR una
