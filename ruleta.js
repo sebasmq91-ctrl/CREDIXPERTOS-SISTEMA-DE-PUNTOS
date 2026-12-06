@@ -30,6 +30,22 @@ const RL_MOTIVOS = {
   relanzar_sp: { label:'Vuelve a lanzar - solo puntos',             modalidad:'solo_puntos', valor:false, roles:['asesor'] },
   relanzar_pb: { label:'Vuelve a lanzar - puntos y bono',           modalidad:'puntos_bono', valor:false, roles:['asesor','analista'] },
 };
+(function(){
+  const q = document.createElement('style');
+  q.textContent = `
+  .rl-plegable{padding:0 !important;}
+  .rl-plegable>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 20px;}
+  .rl-plegable>summary::-webkit-details-marker{display:none;}
+  .rl-tit{font-family:'Manrope',sans-serif;font-weight:800;font-size:15px;} .rl-estado{font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;padding:3px 9px;border-radius:999px;background:#E6FBFC;color:#0a5c6e;margin-left:8px;vertical-align:1px;}
+  .rl-chips{display:flex;gap:8px;flex-wrap:wrap;flex:1;}
+  .rl-mini{display:inline-flex;align-items:baseline;gap:6px;border:1px solid var(--border,#E6EAEE);border-radius:999px;padding:3px 12px;font-size:13px;} .rl-mini small{font-size:10px;font-weight:700;text-transform:uppercase;color:var(--muted,#6B7A89);letter-spacing:.04em;} .rl-mini b{font-weight:800;}
+  .rl-ver{font-size:12px;font-weight:700;color:#0E6472;} .rl-ver-abierto{display:none;} .rl-plegable[open] .rl-ver-abierto{display:inline;} .rl-plegable[open] .rl-ver-cerrado{display:none;}
+  .rl-ver::after{content:' \\25BE';} .rl-plegable[open] .rl-ver::after{content:' \\25B4';}
+  .rl-cuerpo{padding:0 20px 18px;border-top:1px solid var(--border,#E6EAEE);padding-top:12px;}
+  `;
+  document.head.appendChild(q);
+})();
+
 const RL_ROL = { asesor:'Asesor', analista:'Analista' };
 
 /* ---------- Utilidades ---------- */
@@ -107,15 +123,17 @@ async function montarRuletaRanking(el, opts){
     const yoFuera = yo && !top.some(r=>r.perfil_id===perfilId);
     const fila = (r)=>`<tr class="${r.perfil_id===perfilId?'yo':''}"><td><span class="rl-pos">${r.posicion}</span></td><td>${rlEsc(r.nombre)}${r.perfil_id===perfilId?' (tú)':''}</td><td>${RL_ROL[r.rol]||r.rol}</td><td>${rlNum(r.puntos)}</td></tr>`;
     const ganador = juego.ganador_id ? (lista.find(r=>r.perfil_id===juego.ganador_id)||{}).nombre : null;
+    const chip = (lbl, val)=>`<span class="rl-mini"><small>${lbl}</small><b>${val}</b></span>`;
+    const resumen = yo ? chip('Tu posición', yo.posicion) + chip('Tus puntos', rlNum(yo.puntos)) + chip('Tus giros', yo.giros) : '';
     el.innerHTML = `
-      <div class="rl-card">
-        <h2>Ruleta de incentivos</h2>
+      <details class="rl-card rl-plegable">
+        <summary>
+          <span class="rl-tit">Ruleta de incentivos <span class="rl-estado">${rlEsc(estado)}</span></span>
+          <span class="rl-chips">${resumen}</span>
+          <span class="rl-ver"><span class="rl-ver-cerrado">Ver posiciones</span><span class="rl-ver-abierto">Ocultar</span></span>
+        </summary>
+        <div class="rl-cuerpo">
         <p class="rl-sub">${rlEsc(juego.nombre)} · del ${rlFecha(juego.fecha_inicio)} al ${rlFecha(juego.fecha_fin)} · ${estado}${juego.premio?' · Premio: '+rlEsc(juego.premio):''}${ganador?' · Ganador: <b>'+rlEsc(ganador)+'</b>':''}</p>
-        ${yo ? `<div class="rl-grid" style="margin-bottom:14px">
-          <div style="border:1px solid var(--border,#E6EAEE);border-radius:14px;padding:14px"><span class="rl-lbl">Tu posición</span><div style="font-size:26px;font-weight:800">${yo.posicion}</div></div>
-          <div style="border:1px solid var(--border,#E6EAEE);border-radius:14px;padding:14px"><span class="rl-lbl">Tus puntos</span><div style="font-size:26px;font-weight:800">${rlNum(yo.puntos)}</div></div>
-          <div style="border:1px solid var(--border,#E6EAEE);border-radius:14px;padding:14px"><span class="rl-lbl">Tus giros</span><div style="font-size:26px;font-weight:800">${yo.giros}</div></div>
-        </div>` : ''}
         <div style="overflow-x:auto"><table class="rl-tabla">
           <thead><tr><th>#</th><th>Nombre</th><th>Rol</th><th>Puntos</th></tr></thead>
           <tbody>${top.map(fila).join('') || '<tr><td colspan="4" style="text-align:center;color:var(--muted,#6B7A89)">Aún no hay puntos.</td></tr>'}${yoFuera?'<tr><td colspan="4" style="text-align:center;color:var(--muted,#6B7A89)">…</td></tr>'+fila(yo):''}</tbody>
@@ -127,7 +145,8 @@ async function montarRuletaRanking(el, opts){
           <thead><tr><th>Fecha</th><th>Motivo</th><th>Casilla</th><th>Puntos</th><th>Bono</th></tr></thead>
           <tbody>${mios.map(g=>`<tr><td>${rlFecha(g.fecha)}</td><td>${rlEsc((RL_MOTIVOS[g.motivo]||{}).label||g.motivo)}</td><td>${rlEsc(rlCasilla(g.resultado).label)}</td><td>${g.puntos>0?rlNum(g.puntos):'—'}</td><td>${g.bono>0?rlPesos(g.bono)+(g.pagado?' (pagado)':' (por pagar)'):'—'}</td></tr>`).join('')}</tbody>
         </table></div>` : ''}
-      </div>`;
+        </div>
+      </details>`;
   } catch(e){
     el.innerHTML = '';
   }
