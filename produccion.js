@@ -194,6 +194,7 @@ function pdSlaFilaHTML(r, ahora, nombreAsesor, editable){
     ${editable
       ? `<div class="sla-nota"><b>Mi nota</b><input type="text" placeholder="Escribe aquí una nota o comentario sobre este cliente" value="${pdEsc(r.motivo||'')}" onchange="paNota('${r.id}', this.value)"></div>`
       : (r.motivo ? `<div class="sla-nota"><b>Nota de la analista</b>${pdEsc(r.motivo)}</div>` : '')}
+    ${(r.resultado==='perdido' && (r.causales||[]).length) ? `<div class="sla-nota"><b>Causales</b>${r.causales.map(pdEsc).join(' · ')}</div>` : ''}
   </div>`;
 }
 function pdSlaPanelHTML(pend, resHoy, nombreAnalista, nombreAsesor, porAnalista, editable){
@@ -300,6 +301,7 @@ function pdRender(){
         <button class="btn btn-ghost" onclick="pdIr('${hoy}')">Hoy</button>
         <input type="date" id="pdFecha" value="${PD.fecha}" onchange="pdIr(this.value)" style="max-width:170px">
         <button class="btn btn-primary" onclick="pdDescargar()">Descargar informe PDF</button>
+        ${pdEsGestor() ? '<button class="btn btn-ghost" onclick="pdResumenWA()">Resumen para WhatsApp</button>' : ''}
       </div>
       <div style="font-weight:700;text-transform:capitalize;margin:6px 0 2px">${pdEsc(pdEtiqueta(PD.vista, rango))}</div>
       <div class="sub" style="margin:0 0 4px">${habilesPeriodo.length} día(s) hábil(es) transcurrido(s). Fines de semana y festivos no cuentan.</div>`;
@@ -451,7 +453,16 @@ async function pdActualiza(id, campos){
   const r = PD.filas.find(x=>x.id===id); if(r) Object.assign(r, campos);
   return true;
 }
-async function pdResultado(id, v){ if(await pdActualiza(id,{ resultado:v })) pdRender(); }
+async function pdResultado(id, v){
+  if(v==='perdido' && typeof abrirModalPerdido==='function'){
+    const r = PD.filas.find(x=>x.id===id) || {};
+    abrirModalPerdido(id, { motivo:r.motivo, onCancel:()=>pdRender(), onDone: async()=>{ await pdCargar(); pdRender(); } });
+    return;
+  }
+  let ok = await pdActualiza(id,{ resultado:v, causales:null, entidades_revisadas:null });
+  if(!ok){ await pdCargar(); ok = await pdActualiza(id,{ resultado:v }); }   // sin el SQL 34 todavía
+  if(ok) pdRender();
+}
 async function pdVerificar(id, v){ if(await pdActualiza(id,{ verificado:!!v })) pdRender(); }
 async function pdAnalistaFila(id, v){ if(await pdActualiza(id,{ analista_id: v||null })) pdRender(); }
 async function pdMotivo(id, t){ await pdActualiza(id,{ motivo: t.trim()||null }); }
@@ -562,6 +573,15 @@ async function paNota(id, texto){
   await paCargar(); paRender();
 }
 async function paMarcar(id, resultado, motivo){
+  const prev = PA.filas.find(x=>x.id===id);
+  if(resultado==='perdido' && (!prev || prev.resultado!=='perdido') && typeof abrirModalPerdido==='function'){
+    abrirModalPerdido(id, { motivo:(motivo||'').trim(), onCancel:()=>paRender(), onDone: async()=>{ await paCargar(); paRender(); } });
+    return;
+  }
+  if(resultado!=='perdido'){
+    const r2 = await supabase.rpc('analista_marcar_resultado2', { p_id:id, p_resultado:resultado, p_motivo:(motivo||'').trim()||null, p_causales:null, p_entidades:null });
+    if(!r2.error){ await paCargar(); paRender(); return; }
+  }
   const { error } = await supabase.rpc('analista_marcar_resultado', { p_id:id, p_resultado:resultado, p_motivo:(motivo||'').trim() || null });
   if(error){ alert('No se pudo guardar: '+error.message); await paCargar(); paRender(); return; }
   const r = PA.filas.find(x=>x.id===id); if(r){ r.resultado = resultado; r.motivo = (motivo||'').trim() || null; }
@@ -714,3 +734,70 @@ async function pdRestaurarMensajes(){
   if(error){ pdMsg('pdMsgBienv', 'No se pudo restaurar: '+error.message, false); return; }
   PD.msgTextos = {}; pdRender();
 }
+
+
+/* =====================================================================
+   Resumen para el grupo de WhatsApp (texto corto, fácil de leer en el chat)
+   Se copia y se pega en el grupo. Usa el formato de WhatsApp: *negrita*.
+   ===================================================================== */
+function pdWhatsappTexto(){
+  const hoy = pdHoy(), ahora = new Date();
+  const asIds = new Set(PD.asesores.map(a=>a.id));
+  const filasAs = PD.filas.filter(r=>asIds.has(r.asesor_id));
+  const hab = pdDiasHabiles(hoy), metaPer = PD.meta * Math.max(1, hab.length);
+  const tot = pdCuenta(filasAs), todo = pdCuenta(PD.filas);
+  const metaEq = metaPer * PD.asesores.length;
+  const titulo = { dia:'Gestión del día', semana:'Gestión de la semana', mes:'Gestión del mes' }[PD.vista];
+  const cuando = PD.vista==='dia' ? pdParse(PD.ini).toLocaleDateString('es-CO',{ weekday:'long', day:'numeric', month:'long' }) : pdEtiqueta(PD.vista,{ini:PD.ini,fin:PD.fin});
+  const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+  const L = [];
+  L.push('*CREDIXPERTOS · ' + titulo.toUpperCase() + '*');
+  L.push(cap(cuando));
+  L.push('');
+  L.push('*Equipo comercial*');
+  L.push('Clientes enviados a consulta: *' + tot.n + '*' + (metaEq ? ' de ' + metaEq + ' (' + pdPct(tot.n, metaEq) + ')' : ''));
+  L.push('Radicados: ' + todo.rad + ' | En consulta: ' + todo.con + ' | Perdidos: ' + todo.per);
+  L.push('');
+  L.push('*Asesores* (enviados a consulta' + (metaPer ? ', meta ' + metaPer : '') + ')');
+  const filas = PD.asesores.map(a=>({ a, n: filasAs.filter(r=>r.asesor_id===a.id).length })).sort((x,y)=>y.n-x.n || x.a.nombre.localeCompare(y.a.nombre));
+  filas.forEach((x,i)=>{
+    let est = '';
+    if(metaPer){ est = x.n >= metaPer ? ' - meta cumplida' : (x.n === 0 ? ' - sin registros' : ' - faltan ' + (metaPer - x.n)); }
+    L.push((i+1) + '. ' + x.a.nombre + ': *' + x.n + '*' + est);
+  });
+  if(PD.vista==='dia' && PD.ini===hoy && (PD.pend||[]).concat(PD.resHoy||[]).length){
+    L.push('');
+    L.push('*Analistas* (casos en este momento)');
+    const ids = [...new Set((PD.pend||[]).concat(PD.resHoy||[]).map(r=>r.analista_id||''))];
+    ids.forEach(id=>{
+      const p = (PD.pend||[]).filter(r=>(r.analista_id||'')===id), h = (PD.resHoy||[]).filter(r=>(r.analista_id||'')===id);
+      const venc = p.filter(r=>pdSlaInfo(r, ahora).venc).length;
+      const rad = h.filter(r=>r.resultado==='radicado').length, per = h.filter(r=>r.resultado==='perdido').length;
+      L.push('- ' + (id ? pdNombreAnalista(id) : 'Sin analista') + ': ' + p.length + (p.length===1 ? ' pendiente' : ' pendientes') + (venc ? ' (' + venc + ' con más de 1 día)' : '') + ' | hoy: ' + rad + (rad===1 ? ' radicado' : ' radicados') + ', ' + per + (per===1 ? ' perdido' : ' perdidos'));
+    });
+  }
+  L.push('');
+  L.push(tot.n >= metaEq && metaEq ? 'Meta del equipo cumplida. Buen trabajo.' : 'Cada cliente cuenta. A seguir con toda.');
+  return L.join('\n');
+}
+function pdResumenWA(){
+  const texto = pdWhatsappTexto();
+  let ov = document.getElementById('pdWAOverlay');
+  if(!ov){ ov = document.createElement('div'); ov.id = 'pdWAOverlay'; document.body.appendChild(ov); }
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(10,37,64,.55);z-index:90;display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick = e => { if(e.target===ov) ov.style.display='none'; };
+  ov.innerHTML = `<div style="background:#fff;border-radius:16px;max-width:560px;width:100%;max-height:90vh;overflow:auto;padding:22px 24px">
+    <h2 style="margin:0 0 4px">Resumen para WhatsApp</h2>
+    <p class="sub" style="margin:0 0 10px">Revísalo, ajusta lo que quieras, copia y pégalo en el grupo.</p>
+    <textarea id="pdWAtexto" rows="18" style="width:100%;font-family:Consolas,monospace;font-size:13px;padding:10px 12px;border:1px solid var(--border);border-radius:10px">${pdEsc(texto)}</textarea>
+    <div class="row-actions" style="margin-top:12px"><button class="btn btn-primary" onclick="pdCopiarWA()">Copiar</button>
+      <button class="btn btn-ghost" onclick="pdAbrirWA()">Abrir WhatsApp</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('pdWAOverlay').style.display='none'">Cerrar</button></div>
+    <div class="msg" id="pdWAmsg" style="display:none"></div></div>`;
+}
+function pdCopiarWA(){
+  const t = document.getElementById('pdWAtexto'); t.select();
+  (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.reject()).then(()=>pdMsg('pdWAmsg','Copiado. Pégalo en el grupo de WhatsApp.', true))
+    .catch(()=>{ try{ document.execCommand('copy'); pdMsg('pdWAmsg','Copiado. Pégalo en el grupo de WhatsApp.', true); }catch(e){ pdMsg('pdWAmsg','Selecciona el texto y copia con Ctrl+C.', false); } });
+}
+function pdAbrirWA(){ window.open('https://wa.me/?text=' + encodeURIComponent(document.getElementById('pdWAtexto').value), '_blank'); }

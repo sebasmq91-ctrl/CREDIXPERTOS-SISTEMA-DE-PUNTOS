@@ -115,6 +115,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
       <div class="tab activo" data-panel="pSeguimiento" onclick="cambiarTab('pSeguimiento')">Seguimiento en vivo</div>
       <div class="tab" data-panel="pGestion" onclick="cambiarTab('pGestion'); abrirGestion();">Gestión diaria en vivo</div>
       <div class="tab" data-panel="pProduccion" onclick="cambiarTab('pProduccion'); abrirProduccion();">Producción diaria</div>
+      <div class="tab" data-panel="pAuditoria" onclick="cambiarTab('pAuditoria'); abrirAuditoria();">Auditoría</div>
       <div class="tab" data-panel="pNiveles" onclick="cambiarTab('pNiveles')">Niveles y tarifas</div>
       <div class="tab" data-panel="pEntidades" onclick="cambiarTab('pEntidades')">Entidades</div>
       <div class="tab" data-panel="pUsuarios" onclick="cambiarTab('pUsuarios')">Usuarios</div>
@@ -370,6 +371,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   <!-- ASISTENCIA -->
   <div class="panel" id="pGestion"><div id="gestionRaiz"></div></div>
   <div class="panel" id="pProduccion"><div id="produccionRaiz"></div></div>
+  <div class="panel" id="pAuditoria"><div id="auditoriaRaiz"></div></div>
   <div class="panel" id="pAsistencia"><div id="asistenciaRaiz"></div></div>
   <div class="panel" id="pRuleta"><div id="ruletaRaiz"></div></div>
 
@@ -491,7 +493,8 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 
 <script src="config.js?v=20261117"></script>
 <script src="asistencia.js"></script>
-<script src="produccion.js?v=20261206c"></script>
+<script src="produccion.js?v=20261207a"></script>
+<script src="auditoria.js?v=20261207a"></script>
 <script src="bienvenida.js?v=20261206c"></script>
 <script src="gestion_vivo.js?v=20261202b"></script>
 <script src="ruleta.js"></script>
@@ -2138,6 +2141,7 @@ async function abrirRuleta(){
 async function abrirGestion(){
   await montarGestionVivo(document.getElementById('gestionRaiz'));
 }
+async function abrirAuditoria(){ await montarAuditoria(document.getElementById('auditoriaRaiz')); }
 async function abrirProduccion(){
   await montarProduccion(document.getElementById('produccionRaiz'), { perfilId: PERFIL.id, puedeConfigurar: true, incluirDirecto: true, editarMensajes: true });
 }
