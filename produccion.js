@@ -254,24 +254,30 @@ async function pdAutoRadicados(){
 async function pdCargarExternos(){
   PD.ext = [];
   const desde = pdSumar(PD.ini, -45);
-  const [rC, rP, rE] = await Promise.all([
-    supabase.from('creditos_coord').select('*').in('estado',['radicado','desembolsado']).gte('fecha_radicado', PD.ini).lte('fecha_radicado', PD.fin).order('fecha_radicado',{ascending:false}).limit(2000),
+  let [rC, rP, rE] = await Promise.all([
+    supabase.rpc('radicados_periodo', { p_ini: PD.ini, p_fin: PD.fin }),
     supabase.from('produccion_diaria').select('cedula,fecha').gte('fecha', desde).limit(5000),
     supabase.from('entidades').select('id,nombre'),
   ]);
+  if(rC.error){   // sin el SQL 36: vista anterior (no trae analista ni nombre del titular)
+    rC = await supabase.from('creditos_coord').select('*').in('estado',['radicado','desembolsado']).gte('fecha_radicado', PD.ini).lte('fecha_radicado', PD.fin).order('fecha_radicado',{ascending:false}).limit(2000);
+  }
   if(rC.error || !rC.data) return;
   const ent = {}; (rE.data||[]).forEach(e=>{ ent[e.id] = e.nombre; });
   const enConsulta = {}; (rP.data||[]).forEach(r=>{ const k = pdDig(r.cedula); if(k) (enConsulta[k] = enConsulta[k]||[]).push(r.fecha); });
-  const nombreDe = id => { const x = PD.asesores.find(a=>a.id===id) || PD.analistas.find(a=>a.id===id) || PD.directos.find(a=>a.id===id); return x ? x.nombre : '—'; };
-  const esAnalista = id => PD.analistas.some(a=>a.id===id);
+  const nombreDe = c => { if(c.titular_nombre) return c.titular_nombre; const x = PD.asesores.find(a=>a.id===c.titular_id) || PD.analistas.find(a=>a.id===c.titular_id) || PD.directos.find(a=>a.id===c.titular_id); return x ? x.nombre : '—'; };
+  const rolDe = c => c.titular_rol || (PD.analistas.some(a=>a.id===c.titular_id) ? 'analista' : (PD.asesores.some(a=>a.id===c.titular_id) ? 'asesor' : (PD.directos.some(a=>a.id===c.titular_id) ? 'admin' : '')));
   PD.ext = rC.data.filter(c=>{
     const k = pdDig(c.cedula_cliente);
     return !(k && (enConsulta[k]||[]).some(f=> f <= (c.fecha_radicado||'')));   // ya cuenta como cliente de consulta
   }).map(c=>{
-    let an = c.analista_gestion_id || null, tipo = 'Otro';
-    if(esAnalista(c.titular_id)){ an = c.titular_id; tipo = 'Mercado natural de la analista'; }
-    else { const as = PD.asesores.find(a=>a.id===c.titular_id); if(as){ tipo = 'Asesor'; an = an || as.analista_id || null; } else if(PD.directos.some(d=>d.id===c.titular_id)) tipo = 'Directo'; else tipo = 'Oficina aliada / otro'; }
-    return { id:c.id, cliente:c.cliente, cedula:c.cedula_cliente, monto:c.monto, fecha:c.fecha_radicado, estado:c.estado, titular:nombreDe(c.titular_id), tipo, analista_id:an, entidad:ent[c.entidad_id]||'—' };
+    const rol = rolDe(c); let an = c.analista_gestion_id || null, tipo;
+    if(rol==='analista'){ an = c.titular_id; tipo = 'Mercado natural de la analista'; }
+    else if(rol==='asesor'){ tipo = 'Asesor'; const as = PD.asesores.find(a=>a.id===c.titular_id); an = an || (as && as.analista_id) || null; }
+    else if(rol==='admin' || rol==='coordinador') tipo = 'Directo';
+    else if(rol==='oficina_aliada') tipo = 'Oficina aliada';
+    else tipo = 'Oficina aliada / otro';
+    return { id:c.id, cliente:c.cliente, cedula:c.cedula_cliente, monto:c.monto, fecha:c.fecha_radicado, estado:c.estado, titular:nombreDe(c), tipo, analista_id:an, entidad:ent[c.entidad_id]||'—' };
   });
 }
 function pdHabil(iso){ return !pdFinde(iso) && !PD.festivos.has(iso); }
