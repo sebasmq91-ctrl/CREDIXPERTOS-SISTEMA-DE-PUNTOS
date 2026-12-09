@@ -118,8 +118,8 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
         <div style="grid-column:span 2"><label>Cliente / cédula</label><input type="text" id="radFiltroTexto" placeholder="Buscar…" oninput="renderRadicacion()"></div>
       </div>
       <div style="overflow-x:auto"><table>
-        <thead><tr><th>Asesor</th><th>Cliente</th><th>Cédula</th><th>Entidad</th><th>Monto</th><th>Radicado</th><th>Días</th></tr></thead>
-        <tbody id="radicacionBody"><tr><td colspan="7" style="text-align:center;color:var(--muted)">Cargando…</td></tr></tbody>
+        <thead><tr><th>Asesor</th><th>Cliente</th><th>Cédula</th><th>Entidad</th><th>Monto</th><th>Radicado</th><th>Días</th><th></th></tr></thead>
+        <tbody id="radicacionBody"><tr><td colspan="8" style="text-align:center;color:var(--muted)">Cargando…</td></tr></tbody>
       </table></div>
     </div>
   </div>
@@ -329,6 +329,12 @@ async function cargarSeguimiento(){
   renderRadicacion();
 }
 
+async function marcarDesembolsadoCoord(id){
+  if(!confirm('¿Confirmas que este cliente ya fue desembolsado? Se registra con la fecha de hoy.')) return;
+  const { error } = await supabase.rpc('marcar_desembolsado', { p_id:id });
+  if(error){ alert('No se pudo marcar: '+error.message+' (¿ya ejecutaste el SQL 35?)'); return; }
+  await cargarSeguimiento();
+}
 function renderRadicacion(){
   const fp = document.getElementById('radFiltroPersona').value;
   const fe = document.getElementById('radFiltroEntidad').value;
@@ -343,8 +349,9 @@ function renderRadicacion(){
     let dias = '—';
     if(c.fecha_radicado){ const [y,m,d] = c.fecha_radicado.split('-').map(Number); dias = Math.max(0, Math.round((hoy - new Date(y,m-1,d,12))/86400000)); }
     return `<tr><td>${esc(nombre(c.titular_id))}</td><td>${esc(c.cliente||'—')}</td><td>${esc(c.cedula_cliente||'—')}</td>
-      <td>${esc(ENTIDADES[c.entidad_id]||'—')}</td><td>${fmtMoney(parseMonto(c.monto))}</td><td>${esc(c.fecha_radicado||'—')}</td><td>${dias}</td></tr>`;
-  }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">Nada radicado pendiente con esos filtros.</td></tr>';
+      <td>${esc(ENTIDADES[c.entidad_id]||'—')}</td><td>${fmtMoney(parseMonto(c.monto))}</td> <td>${esc(c.fecha_radicado||'—')}</td><td>${dias}</td>
+      <td><button class="btn btn-gold" style="padding:7px 12px;font-size:12px" onclick="marcarDesembolsadoCoord('${c.id}')">✓ Desembolsó</button></td></tr>`;
+  }).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--muted)">Nada radicado pendiente con esos filtros.</td></tr>';
 }
 
 function agruparPorEntidad(filas){

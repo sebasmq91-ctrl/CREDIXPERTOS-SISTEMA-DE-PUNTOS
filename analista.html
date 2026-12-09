@@ -83,7 +83,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
     <h2>Clientes que me asignaron los asesores</h2>
     <p class="sub">Créditos que los asesores te marcaron como su analista (o de los asesores que tienes asignados y no eligieron a nadie más). Cuentan como operación tuya cuando se desembolsan. Los radicados son los que están en trámite; los desembolsados son los del mes elegido abajo.</p>
     <table>
-      <thead><tr><th>Asesor</th><th>Cliente</th><th>Cédula</th><th>Entidad</th><th>Estado</th><th>Fecha</th></tr></thead>
+      <thead><tr><th>Asesor</th><th>Cliente</th><th>Cédula</th><th>Entidad</th><th>Estado</th><th>Fecha</th><th></th></tr></thead>
       <tbody id="asignadosBody"></tbody>
     </table>
   </div>
@@ -150,9 +150,9 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   <!-- VISTA DE TODOS — SOLO LECTURA -->
   <div class="card">
     <h2>6 · Seguimiento de todo el equipo (este mes)</h2>
-    <p class="sub">Puedes ver el avance de todos en tiempo real. Esta tabla es solo de consulta — no puedes editarla desde aquí.</p>
+    <p class="sub">Puedes ver el avance de todos en tiempo real. Aquí solo puedes marcar un crédito radicado como desembolsado; no puedes editar nada más.</p>
     <table>
-      <thead><tr><th>Asesor / analista</th><th>Cliente</th><th>Cédula</th><th>Entidad</th><th>Estado</th><th>Fecha</th></tr></thead>
+      <thead><tr><th>Asesor / analista</th><th>Cliente</th><th>Cédula</th><th>Entidad</th><th>Estado</th><th>Fecha</th><th></th></tr></thead>
       <tbody id="equipoBody"></tbody>
     </table>
   </div>
@@ -337,7 +337,8 @@ async function cargarAsignados(){
       <td>${r.entidades?.nombre || '—'}</td>
       <td><span class="pill ${r.estado==='desembolsado'?'pill-des':'pill-rad'}">${r.estado==='desembolsado'?'Desembolsado':'Radicado'}</span></td>
       <td>${r.estado==='desembolsado' ? (r.fecha_desembolso||'—') : (r.fecha_radicado||'—')}</td>
-    </tr>`).join('') || `<tr><td colspan="6" style="text-align:center;color:var(--muted)">Todavía no tienes clientes asignados por asesores.</td></tr>`;
+      <td>${r.estado==='radicado' ? `<button class="btn btn-gold" style="padding:7px 12px;font-size:12px" onclick="marcarDesembolsadoRPC('${r.id}')">✓ Desembolsó</button>` : ''}</td>
+    </tr>`).join('') || `<tr><td colspan="7" style="text-align:center;color:var(--muted)">Todavía no tienes clientes asignados por asesores.</td></tr>`;
 }
 
 // Todo lo que depende del mes elegido en el selector: sus desembolsos
@@ -455,7 +456,8 @@ async function cargarEquipo(){
       <td>${r.entidades?.nombre || '—'}</td>
       <td><span class="pill ${r.estado==='desembolsado'?'pill-des':'pill-rad'}">${r.estado==='desembolsado'?'Desembolsado':'Radicado'}</span></td>
       <td>${r.estado==='desembolsado' ? (r.fecha_desembolso||'—') : (r.fecha_radicado||'—')}</td>
-    </tr>`).join('') || `<tr><td colspan="6" style="text-align:center;color:var(--muted)">Sin movimientos este mes todavía.</td></tr>`;
+      <td>${r.estado==='radicado' ? `<button class="btn btn-gold" style="padding:7px 12px;font-size:12px" onclick="marcarDesembolsadoRPC('${r.id}')">✓ Desembolsó</button>` : ''}</td>
+    </tr>`).join('') || `<tr><td colspan="7" style="text-align:center;color:var(--muted)">Sin movimientos este mes todavía.</td></tr>`;
 }
 
 async function addRadicacion(){
@@ -483,6 +485,12 @@ async function cambiarCampo(el, campo){
 }
 async function marcarDesembolsado(id){
   await supabase.from('creditos').update({ estado:'desembolsado', fecha_desembolso: hoyISO() }).eq('id', id);
+  await renderTodo();
+}
+async function marcarDesembolsadoRPC(id){
+  if(!confirm('¿Confirmas que este cliente ya fue desembolsado? Se registra con la fecha de hoy.')) return;
+  const { error } = await supabase.rpc('marcar_desembolsado', { p_id:id });
+  if(error){ alert('No se pudo marcar: '+error.message+' (¿ya ejecutaste el SQL 35?)'); return; }
   await renderTodo();
 }
 async function borrarCredito(id){
