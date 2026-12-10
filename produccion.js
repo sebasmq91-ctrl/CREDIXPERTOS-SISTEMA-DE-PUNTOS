@@ -804,8 +804,18 @@ function pdWhatsappTexto(){
   L.push('');
   L.push('*Equipo comercial*');
   L.push('Clientes enviados a consulta: *' + tot.n + '*' + (metaEq ? ' de ' + metaEq + ' (' + pdPct(tot.n, metaEq) + ')' : ''));
-  L.push('Radicados: ' + todo.rad + ' | En consulta: ' + todo.con + ' | Perdidos: ' + todo.per);
-  if((PD.ext||[]).length) L.push('Radicados por fuera de consulta: *' + PD.ext.length + '*');
+  const ext = PD.ext || [];
+  L.push('Radicados en total: *' + (todo.rad + ext.length) + '* (de consulta: ' + todo.rad + ' | por fuera de consulta: ' + ext.length + ')');
+  L.push('En consulta: ' + todo.con + ' | Perdidos: ' + todo.per);
+  const aIds = [...new Set(PD.analistas.map(a=>a.id).concat(PD.filas.map(r=>r.analista_id).filter(Boolean), ext.map(e=>e.analista_id).filter(Boolean)))];
+  const porAn = aIds.map(id=>({ n:pdNombreAnalista(id), v:PD.filas.filter(r=>r.analista_id===id && r.resultado==='radicado').length + ext.filter(e=>e.analista_id===id).length })).filter(x=>x.v>0).sort((a,b)=>b.v-a.v);
+  const sinAn = ext.filter(e=>!e.analista_id).length + PD.filas.filter(r=>!r.analista_id && r.resultado==='radicado').length;
+  if(porAn.length || sinAn){
+    L.push('');
+    L.push('*Radicados por analista*');
+    porAn.forEach(x=>L.push('- ' + x.n + ': *' + x.v + '*'));
+    if(sinAn) L.push('- Sin analista asignada: ' + sinAn);
+  }
   L.push('');
   L.push('*Asesores* (enviados a consulta' + (metaPer ? ', meta ' + metaPer : '') + ')');
   const filas = PD.asesores.map(a=>({ a, n: filasAs.filter(r=>r.asesor_id===a.id).length })).sort((x,y)=>y.n-x.n || x.a.nombre.localeCompare(y.a.nombre));
