@@ -158,6 +158,20 @@ async function pdCargarSla(){
 }
 // Radicados del período: los resueltos como radicado en el período (cualquiera sea su fecha de envío) + los de fuera de consulta
 function pdRadPeriodo(id){ return (PD.ext||[]).filter(e=> id===undefined || (e.analista_id||null)===id).length; }
+// Tiempo de respuesta de la analista: horas hábiles entre el envío y la resolución (radicado o perdido),
+// de los clientes resueltos dentro del período. id null = sin analista; undefined = todo el equipo.
+function pdTiempoResp(id){
+  const l = (PD.resPer||[]).filter(r=> r.resuelto_en && (id===undefined || (r.analista_id||null)===id));
+  if(!l.length) return { n:0, prom:null, max:null, venc:0 };
+  const hs = l.map(r=>pdHorasHabiles(new Date(r.created_at || (r.fecha+'T12:00:00')), new Date(r.resuelto_en)));
+  return { n:hs.length, prom:hs.reduce((s,h)=>s+h,0)/hs.length, max:Math.max(...hs), venc:hs.filter(h=>h>PD_SLA_HORAS).length };
+}
+function pdTiempoCelda(t, txt){
+  if(!t.n) return txt ? '—' : '<span class="sub">Sin resueltos</span>';
+  const col = t.prom > PD_SLA_HORAS ? '#991B1B' : (t.prom > PD_SLA_HORAS/2 ? '#8A6D23' : '#1F9254');
+  if(txt) return pdDuracion(t.prom) + ' (' + t.n + ' casos, máx. ' + pdDuracion(t.max) + (t.venc ? ', ' + t.venc + ' con más de 24 h' : '') + ')';
+  return `<b style="color:${col}">${pdDuracion(t.prom)}</b><div class="sub">${t.n} caso(s) · máx. ${pdDuracion(t.max)}${t.venc?` · <span style="color:#991B1B;font-weight:700">${t.venc} con más de 24 h</span>`:''}</div>`;
+}
 function pdPerPeriodo(id){ return (PD.resPer||[]).filter(r=>r.resultado==='perdido' && (id===undefined || (r.analista_id||null)===id)).length; }
 // Horas hábiles entre dos momentos (solo cuentan los días hábiles)
 function pdHorasHabiles(desde, hasta){
@@ -429,15 +443,16 @@ function pdRender(){
     const lineas = ids.map(id=>({ id, nombre:pdNombreAnalista(id), c:pdCuenta(PD.filas.filter(r=>r.analista_id===id)) }));
     const sin = PD.filas.filter(r=>!r.analista_id); if(sin.length) lineas.push({ id:null, nombre:'Sin analista', c:pdCuenta(sin) });
     if(ext.some(e=>!e.analista_id) && !sin.length) lineas.push({ id:null, nombre:'Sin analista asignada', c:pdCuenta([]) });
-    const filasAn = lineas.map(x=>`<tr><td><b>${pdEsc(x.nombre)}</b></td><td class="pd-celda">${x.c.n}</td><td>${x.c.con}</td><td>${x.c.per}</td><td>${pdPct(x.c.per,x.c.n)}</td><td style="font-weight:800;font-size:15px">${pdRadPeriodo(x.id)}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--muted)">Sin registros en este período.</td></tr>';
+    const filasAn = lineas.map(x=>`<tr><td><b>${pdEsc(x.nombre)}</b></td><td class="pd-celda">${x.c.n}</td><td>${x.c.con}</td><td>${x.c.per}</td><td>${pdPct(x.c.per,x.c.n)}</td><td style="font-weight:800;font-size:15px">${pdRadPeriodo(x.id)}</td><td>${pdTiempoCelda(pdTiempoResp(x.id))}</td></tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">Sin registros en este período.</td></tr>';
     const filasExt = ext.map(e=>`<tr><td>${pdEsc(pdDia(e.fecha))}</td><td><b>${pdEsc(e.cliente||'Sin nombre')}</b><div class="sub">${pdEsc(e.cedula||'')}</div></td><td>${pdEsc(e.titular)}<div class="sub">${pdEsc(e.tipo)}${e.deConsulta?' · vino de consulta':''}</div></td><td>${pdEsc(e.entidad)}</td><td>${e.analista_id ? pdEsc(pdNombreAnalista(e.analista_id)) : '<span class="sub">Sin analista</span>'}</td><td><span class="pd-tag ${e.estado==='desembolsado'?'pd-ok':''}">${e.estado==='desembolsado'?'Desembolsado':'Radicado'}</span></td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--muted)">No hay créditos radicados en este período.</td></tr>';
     analistas = `
     <div class="card" style="margin-top:18px">
       <h2>Producción de analistas</h2>
       <p class="sub">De los clientes que los asesores enviaron a consulta en este período, cuántos pasaron a radicación o a perdidos, por analista. ${PD.autoN?`<b>${PD.autoN} cliente(s) pasaron solos a radicado porque su cédula ya tiene un crédito radicado.</b>`:''}</p>
       <div style="overflow-x:auto"><table>
-        <thead><tr><th>Analista</th><th>Recibidos de asesores</th><th>En consulta</th><th>Perdidos</th><th>% perdidos</th><th>Radicados en el período</th></tr></thead>
+        <thead><tr><th>Analista</th><th>Recibidos de asesores</th><th>En consulta</th><th>Perdidos</th><th>% perdidos</th><th>Radicados en el período</th><th>Tiempo promedio de respuesta</th></tr></thead>
         <tbody>${filasAn}</tbody></table></div>
+      ${(()=>{ const t = pdTiempoResp(); return t.n ? `<div class="note"><b>Tiempo promedio del equipo:</b> ${pdTiempoCelda(t, true)}. Se mide en horas hábiles (sin sábados, domingos ni festivos), desde que el asesor envía el cliente hasta que la analista lo marca como radicado o perdido, para los clientes resueltos en este período.</div>` : ''; })()}
       <div class="note"><b>Radicados en el período</b> sale del consolidado: todo crédito con fecha de radicación dentro del período que esté asignado a la analista (como titular, como analista que lo gestionó o como analista asignada del asesor), sin importar la fuente ni cuándo se creó el cliente. Recibidos, en consulta y perdidos son de los clientes enviados a consulta en este período.</div>
     </div>
     <div class="card" style="margin-top:18px">
@@ -696,10 +711,10 @@ function pdInformeHTML(){
   let analistas = '';
   if(!auto){
     const ids = [...new Set(PD.analistas.map(a=>a.id).concat(PD.filas.map(r=>r.analista_id).filter(Boolean), (PD.resPer||[]).map(r=>r.analista_id).filter(Boolean), (PD.ext||[]).map(e=>e.analista_id).filter(Boolean)))];
-    const ls = ids.map(id=>({ n:pdNombreAnalista(id), c:pdCuenta(PD.filas.filter(r=>r.analista_id===id)), t:pdRadPeriodo(id) }));
-    const sin = PD.filas.filter(r=>!r.analista_id); if(sin.length) ls.push({ n:'Sin analista', c:pdCuenta(sin), t:pdRadPeriodo(null) });
-    analistas = `<h3>Producción de analistas</h3><table><thead><tr><th>Analista</th><th>Recibidos de asesores</th><th>En consulta</th><th>Perdidos</th><th>% perdidos</th><th>Radicados en el período</th></tr></thead><tbody>${ls.map(x=>`<tr><td><b>${pdEsc(x.n)}</b></td><td>${x.c.n}</td><td>${x.c.con}</td><td>${x.c.per}</td><td>${pdPct(x.c.per,x.c.n)}</td><td><b>${x.t||0}</b></td></tr>`).join('')||'<tr><td colspan="6">Sin registros.</td></tr>'}</tbody></table>
-    <p class="nota">Radicados en el período: del consolidado, todo crédito radicado dentro del período asignado a la analista, sin importar la fuente ni la fecha en que se creó el cliente.</p>`;
+    const ls = ids.map(id=>({ id, n:pdNombreAnalista(id), c:pdCuenta(PD.filas.filter(r=>r.analista_id===id)), t:pdRadPeriodo(id) }));
+    const sin = PD.filas.filter(r=>!r.analista_id); if(sin.length) ls.push({ id:null, n:'Sin analista', c:pdCuenta(sin), t:pdRadPeriodo(null) });
+    analistas = `<h3>Producción de analistas</h3><table><thead><tr><th>Analista</th><th>Recibidos de asesores</th><th>En consulta</th><th>Perdidos</th><th>% perdidos</th><th>Radicados en el período</th><th>Tiempo prom. de respuesta</th></tr></thead><tbody>${ls.map(x=>`<tr><td><b>${pdEsc(x.n)}</b></td><td>${x.c.n}</td><td>${x.c.con}</td><td>${x.c.per}</td><td>${pdPct(x.c.per,x.c.n)}</td><td><b>${x.t||0}</b></td><td>${pdTiempoCelda(pdTiempoResp(x.id))}</td></tr>`).join('')||'<tr><td colspan="7">Sin registros.</td></tr>'}</tbody></table>
+    <p class="nota">${(()=>{ const t = pdTiempoResp(); return t.n ? '<b>Tiempo promedio del equipo:</b> ' + pdTiempoCelda(t, true) + '. En horas hábiles, desde el envío del asesor hasta que la analista lo marca radicado o perdido. ' : ''; })()}Radicados en el período: del consolidado, todo crédito radicado dentro del período asignado a la analista, sin importar la fuente ni la fecha en que se creó el cliente.</p>`;
   }
 
   const cn = Object.keys(PD_CANALES).map(k=>({ n:PD_CANALES[k], c:pdCuenta(PD.filas.filter(r=>r.canal===k)) })).filter(x=>x.c.n);
@@ -821,6 +836,13 @@ function pdWhatsappTexto(){
     L.push('*Radicados por analista*');
     porAn.forEach(x=>L.push('- ' + x.n + ': *' + x.v + '*'));
     if(sinAn) L.push('- Sin analista asignada: ' + sinAn);
+  }
+  const tIds = [...new Set((PD.resPer||[]).map(r=>r.analista_id).filter(Boolean))];
+  const tLs = tIds.map(id=>({ n:pdNombreAnalista(id), t:pdTiempoResp(id) })).filter(x=>x.t.n).sort((a,b)=>a.t.prom-b.t.prom);
+  if(tLs.length){
+    L.push('');
+    L.push('*Tiempo promedio de respuesta*');
+    tLs.forEach(x=>L.push('- ' + x.n + ': *' + pdDuracion(x.t.prom) + '* (' + x.t.n + (x.t.n===1?' caso':' casos') + (x.t.venc ? ', ' + x.t.venc + ' con más de 24 h' : '') + ')'));
   }
   L.push('');
   L.push('*Asesores* (enviados a consulta' + (metaPer ? ', meta ' + metaPer : '') + ')');
