@@ -205,6 +205,7 @@ let PERFIL = null;
 let ENTIDADES = [];
 let PUNTOS_MAPA = {};
 let CFG = null;
+let TARIFA_ANALISTA_MAPA = {};
 let CC = { nombre:'', cedula:'', banco:'', cuenta:'' };
 let VALOR_PROPIOS_MES = 0; // se guarda aparte para no tener que releer un "$29.000" ya formateado
 let ACELERADORES_MES = []; // [{monto, motivo}] del mes elegido — bonos puntuales que el admin otorga a mano
@@ -259,6 +260,7 @@ async function iniciar(){
   ENTIDADES = entidadesData || [];
   CFG = await configVigente();
   await cargarPuntosMapa();
+  TARIFA_ANALISTA_MAPA = await mapaTarifaAnalistaPorEntidad();
 
   const { data: ccData } = await supabase.from('datos_cobro').select('*').eq('perfil_id', PERFIL.id).maybeSingle();
   if(ccData) CC = ccData;
@@ -294,7 +296,9 @@ async function cargarPuntosMapa(){
 function estimarValorPropio(entidadId, origen, monto){
   const entidad = ENTIDADES.find(e=>e.id===entidadId);
   if(!entidad || !CFG) return null;
-  if(hoyISO() >= NUEVO_ESQUEMA_DESDE) return null; // desde el 17 de noviembre se paga por operación, no por crédito
+  if(hoyISO() >= NUEVO_ESQUEMA_DESDE){   // desde el 17 de noviembre: pts analista de la entidad x millones x valor del punto
+    return millonesExactos(monto) * (TARIFA_ANALISTA_MAPA[entidadId] || 0) * (CFG.valor_punto || 0);
+  }
   const ingreso = millonesExactos(monto) * (entidad.entidad_paga||0);
   return ingreso * ((CFG.porcentaje_analista_mn ?? 40) / 100);
 }
@@ -358,7 +362,7 @@ async function renderMes(){
   const valorPropios = (desembolsados||[]).filter(analistaPropioCuenta).reduce((s,r)=>s+(+r.puntos_calculados||0),0);
   VALOR_PROPIOS_MES = valorPropios;
   document.getElementById('valorPropios').textContent = fmtMoney(valorPropios);
-  document.getElementById('detallePropios').textContent = (() => { const n = (desembolsados||[]).filter(analistaPropioCuenta).length; return analistaPorOperacion(MES_SELECCIONADO) ? (n + ' crédito(s) propio(s) antes del 17 de noviembre; desde esa fecha cuentan como operaciones') : (n + ' crédito(s) propio(s) en este mes'); })();
+  document.getElementById('detallePropios').textContent = (() => { const n = (desembolsados||[]).filter(analistaPropioCuenta).length; return n + ' crédito(s) propio(s) en este mes · se pagan por puntos de la entidad, no cuentan como operación'; })();
 
   const { data: aceleradores } = await supabase.from('aceleradores').select('monto, motivo')
     .eq('perfil_id', PERFIL.id).eq('mes', MES_SELECCIONADO);

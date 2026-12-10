@@ -279,7 +279,11 @@ const ANALISTA_OPERACION = {
 // ¿Ese mes tiene créditos bajo el esquema nuevo? (noviembre es mixto: antes y después del 17)
 function analistaPorOperacion(mesISO){ return (mesISO||'') >= NUEVO_ESQUEMA_DESDE.slice(0,7); }
 // ¿Se le sigue pagando a la analista por este crédito propio con la regla anterior?
-function analistaPropioCuenta(c){ return esAnteriorAlEsquemaNuevo(c); }
+// Desde el 17 de noviembre el mercado natural de la analista se paga por PUNTOS de la entidad
+// (columna "Pts. analista" x millones x valor del punto) y NO cuenta como operación para su escala.
+// Antes de esa fecha seguía la regla anterior. En ambos casos su pago propio está en puntos_calculados.
+function analistaPropioCuenta(c){ return true; }
+function analistaMNPorPuntos(c){ return !esAnteriorAlEsquemaNuevo(c); }
 function valorPorOperacion(n){
   let v = 0;
   ANALISTA_OPERACION.escala.forEach(t=>{ if(n >= t.desde) v = t.valor; });
@@ -313,6 +317,7 @@ async function calcularPagoAnalistasOperacion(analistaId, mesISO, desdeFecha){
   (data||[]).forEach(c=>{
     const a = analistaDeCredito(c);
     if(!a) return;
+    if(c.perfiles?.rol==='analista' && c.titular_id===a) return;   // su mercado natural se paga por puntos, no por operación
     (porAnalista[a] = porAnalista[a] || []).push(c);
   });
   const ids = analistaId ? [analistaId] : Object.keys(porAnalista);

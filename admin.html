@@ -1159,7 +1159,6 @@ async function borrarCreditoAdmin(id){
 function comisionEnPesos(r, rol, valorPunto){
   const crudo = +r.puntos_calculados || 0;
   // Desde noviembre 2026 la analista se paga por operación (no por crédito propio).
-  if(rol==='analista' && !analistaPropioCuenta(r)) return 0;
   return rol==='asesor' ? crudo * (valorPunto||0) : crudo;
 }
 function agruparPorEntidad(filas, rol, valorPunto){
@@ -1254,7 +1253,8 @@ function comisionProyectadaCredito(c, tarifasOrigenMapa, cfg, valorPunto){
     return millones * pts * (valorPunto || 0);
   }
   if(rol === 'analista'){
-    if(hoyISO() >= NUEVO_ESQUEMA_DESDE) return 0;
+    // Desde el 17 de noviembre: su mercado natural paga millones x pts analista de la entidad x valor del punto
+    if(hoyISO() >= NUEVO_ESQUEMA_DESDE) return millones * ((window.TARIFA_ANALISTA_MAPA||{})[c.entidad_id] || 0) * (valorPunto || 0);
     return millones * entidadPaga * ((cfg?.porcentaje_analista_mn || 0) / 100);
   }
   if(rol === 'oficina_aliada'){
@@ -1275,6 +1275,7 @@ async function calcularComisionEmpresaMes(){
     .select('*, perfiles:titular_id(nombre, rol), entidades:entidad_id(nombre, entidad_paga, pago_planta_natural, pago_planta_empresa)')
     .or(`estado.eq.radicado,fecha_desembolso.gte.${inicioMes}`);
   const tarifasOrigenMapa = await cargarPuntosEntidadOrigen();
+  window.TARIFA_ANALISTA_MAPA = await cargarTarifaAnalistaEquipo();
   const cfg = await configVigente();
   const valorPunto = cfg ? cfg.valor_punto : 0;
   let causadas = 0, proyectadas = 0;
@@ -1356,6 +1357,7 @@ function consMonedaFila(c, tarifasOrigenMapa, cfg, valorPunto){
 
 async function renderConsolidado(){
   const tarifasOrigenMapa = await cargarPuntosEntidadOrigen();
+  window.TARIFA_ANALISTA_MAPA = await cargarTarifaAnalistaEquipo();
   const cfg = await configVigente();
   const valorPunto = cfg ? cfg.valor_punto : 0;
 
@@ -1735,6 +1737,7 @@ async function calcularCierreMes(mesISO){
     .lt('fecha_radicado', fin)
     .or(`estado.eq.radicado,fecha_desembolso.gte.${fin}`);
   const tarifasOrigenMapa = await cargarPuntosEntidadOrigen();
+  window.TARIFA_ANALISTA_MAPA = await cargarTarifaAnalistaEquipo();
   const pendientes = (pendData||[]).map(c=>{
     const titular = comisionProyectadaCredito({ ...c, estado:'radicado' }, tarifasOrigenMapa, cfg, valorPunto);
     const ingreso = millonesExactos(c.monto) * (+c.entidades?.entidad_paga||0);
