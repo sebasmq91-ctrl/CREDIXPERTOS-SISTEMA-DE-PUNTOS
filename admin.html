@@ -123,7 +123,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
       <div class="tab" data-panel="pAceleradores" onclick="cambiarTab('pAceleradores'); cargarAceleradores();">Aceleradores</div>
       <div class="tab" data-panel="pAsistencia" onclick="cambiarTab('pAsistencia'); abrirAsistencia();">Asistencia</div>
       <div class="tab" data-panel="pRuleta" onclick="cambiarTab('pRuleta'); abrirRuleta();">Ruleta</div>
-      <div class="tab" data-panel="pLiquidacion" onclick="cambiarTab('pLiquidacion'); abrirLiquidacion();">Liquidación aliados</div>
+      <div class="tab" data-panel="pLiquidacion" onclick="cambiarTab('pLiquidacion'); abrirLiquidacion();">Liquidación</div>
       <div class="tab" data-panel="pCierres" onclick="cambiarTab('pCierres'); cargarCierres();">Cierres mensuales</div>
     </div>
   </div>
@@ -378,18 +378,25 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   <!-- LIQUIDACION DE OFICINAS ALIADAS / FREELANCE -->
   <div class="panel" id="pLiquidacion">
     <div class="card">
-      <h2>Liquidación de oficina aliada / freelance</h2>
-      <p class="sub">Informe del mes con los créditos desembolsados y lo que se le liquida a cada uno. Descárgalo en Excel o imprímelo / guárdalo como PDF para presentárselo.</p>
+      <h2>Liquidación individual del mes</h2>
+      <p class="sub">Lo que se le liquida a cada persona en el mes, con el detalle crédito por crédito: oficinas aliadas y freelance, asesores de call center, asesores contratados, asesores free y analistas (operaciones y mercado natural). Solo cuentan créditos desembolsados dentro del mes. Descárgalo en Excel o imprímelo / guárdalo como PDF para presentárselo.</p>
       <div class="grid4" style="align-items:end">
-        <div><label>Oficina aliada / freelance</label><select id="liqPersona" onchange="generarLiquidacion()"></select></div>
+        <div><label>Tipo</label><select id="liqTipo" onchange="liqCambiarTipo()">
+          <option value="oficina_aliada">Oficina aliada / freelance</option>
+          <option value="call_center">Asesor call center</option>
+          <option value="planta">Asesor contratado</option>
+          <option value="free">Asesor free</option>
+          <option value="analista">Analista</option></select></div>
+        <div><label>Persona</label><select id="liqPersona" onchange="generarLiquidacion()"></select></div>
         <div><label>Mes</label><input type="month" id="liqMes" onchange="generarLiquidacion()"></div>
-        <div><label style="text-transform:none;font-size:12px;display:flex;gap:8px;align-items:center"><input type="checkbox" id="liqDetalle" style="width:auto" onchange="renderLiquidacion()"> Mostrar comisión total de la entidad y %</label></div>
         <div class="row-actions" style="margin-top:0">
           <button class="btn btn-primary" onclick="descargarLiquidacionCSV()">Descargar Excel</button>
           <button class="btn btn-ghost" onclick="imprimirLiquidacion()">Imprimir / PDF</button>
         </div>
       </div>
-      <div style="overflow-x:auto;margin-top:16px"><table id="liqTabla"></table></div>
+      <div id="liqDetalleBox" style="margin-top:10px"><label style="text-transform:none;font-size:12px;display:flex;gap:8px;align-items:center"><input type="checkbox" id="liqDetalle" style="width:auto" onchange="generarLiquidacion()"> Mostrar comisión total de la entidad y %</label></div>
+      <div id="liqResumen" style="margin-top:14px"></div>
+      <div id="liqTabla" style="margin-top:8px"></div>
       <div class="note" id="liqNota" style="display:none"></div>
     </div>
   </div>
@@ -2004,133 +2011,192 @@ async function borrarAcelerador(id){
 }
 
 
-/* ---------- Liquidación de oficina aliada / freelance ---------- */
+/* ---------- Liquidación individual del mes ----------
+   Tipos: oficina aliada / freelance, asesor call center, asesor contratado, asesor free y analista.
+   Usa las mismas reglas del sistema (config.js): calcBonoAsesor + evaluarAjusteAsesor para asesores,
+   calcularComisionEquipoAnalista (operaciones) + mercado natural propio para analistas. */
 let LIQ_CARGADO = false;
-let LIQ = { persona:'', mes:'', filas:[] };
+let LIQ = { tipo:'', persona:'', mes:'', nombre:'', secciones:[], resumen:[], total:0, notas:[] };
+let LIQ_PERFILES = [];
 function escLiq(t){ return String(t==null?'':t).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function nombreMesLiq(mesISO){
   const [y,m] = mesISO.split('-').map(Number);
   const n = new Date(y, m-1, 1).toLocaleDateString('es-CO', { month:'long', year:'numeric' });
   return n.charAt(0).toUpperCase() + n.slice(1);
 }
+const LIQ_TIPOS = { oficina_aliada:'Oficina aliada / freelance', call_center:'Asesor call center', planta:'Asesor contratado', free:'Asesor free', analista:'Analista' };
 async function abrirLiquidacion(){
   if(!LIQ_CARGADO){
-    const { data } = await supabase.from('perfiles').select('id,nombre').eq('rol','oficina_aliada').order('nombre');
-    document.getElementById('liqPersona').innerHTML = (data||[]).map(o=>`<option value="${o.id}">${escLiq(o.nombre)}</option>`).join('') || '<option value="">Sin oficinas aliadas</option>';
+    const { data } = await supabase.from('perfiles').select('id,nombre,rol,tipo_asesor,analista_id,activo').order('nombre');
+    LIQ_PERFILES = data || [];
     document.getElementById('liqMes').value = mesActualISO();
     LIQ_CARGADO = true;
+    liqLlenarPersonas();
   }
   await generarLiquidacion();
 }
+function liqLlenarPersonas(){
+  const tipo = document.getElementById('liqTipo').value;
+  const lista = LIQ_PERFILES.filter(p=> tipo==='oficina_aliada' ? p.rol==='oficina_aliada'
+    : tipo==='analista' ? p.rol==='analista'
+    : (p.rol==='asesor' && (p.tipo_asesor||'free')===tipo));
+  lista.sort((x,y)=> (y.activo!==false) - (x.activo!==false) || x.nombre.localeCompare(y.nombre));
+  document.getElementById('liqPersona').innerHTML = lista.map(o=>`<option value="${o.id}">${escLiq(o.nombre)}${o.activo===false?' (inactivo)':''}</option>`).join('') || '<option value="">Nadie con este tipo</option>';
+  document.getElementById('liqDetalleBox').style.display = tipo==='oficina_aliada' ? '' : 'none';
+}
+async function liqCambiarTipo(){ liqLlenarPersonas(); await generarLiquidacion(); }
 async function generarLiquidacion(){
+  const tipo = document.getElementById('liqTipo').value;
   const persona = document.getElementById('liqPersona').value;
   const mes = document.getElementById('liqMes').value || mesActualISO();
-  if(!persona){ LIQ = { persona:'', mes, filas:[] }; renderLiquidacion(); return; }
-  const { data } = await supabase.from('creditos')
-    .select('*, entidades:entidad_id(nombre, entidad_paga, pago_planta_natural, pago_planta_empresa)')
-    .eq('titular_id', persona).eq('estado','desembolsado')
-    .gte('fecha_desembolso', mes+'-01').lt('fecha_desembolso', primerDiaMesSiguiente(mes))
-    .order('fecha_desembolso');
-  const { data: perf } = await supabase.from('perfiles').select('id,nombre');
-  const nombres = {}; (perf||[]).forEach(p=>{ nombres[p.id] = p.nombre; });
-  LIQ = {
-    persona, mes,
-    nombre: (document.getElementById('liqPersona').selectedOptions[0]||{}).textContent || '',
-    filas: (data||[]).map(c=>{
-      const total = millonesExactos(c.monto) * (+c.entidades?.entidad_paga || 0);
-      const comision = +c.puntos_calculados || 0;
-      return {
-        cliente: c.cliente||'', cedula: c.cedula_cliente||'', entidad: c.entidades?.nombre||'',
-        monto: parseMonto(c.monto), fecha: c.fecha_desembolso||'',
-        analista: c.analista_gestion_id ? (nombres[c.analista_gestion_id]||'') : '',
-        totalEntidad: total, pct: total ? comision/total*100 : 0, comision,
-      };
-    }),
-  };
+  const nombre = (document.getElementById('liqPersona').selectedOptions[0]||{}).textContent || '';
+  LIQ = { tipo, persona, mes, nombre:nombre.replace(' (inactivo)',''), secciones:[], resumen:[], total:0, notas:[] };
+  if(!persona){ renderLiquidacion(); return; }
+  document.getElementById('liqTabla').innerHTML = '<p class="sub">Calculando…</p>';
+  const nombres = {}; LIQ_PERFILES.forEach(p=>{ nombres[p.id] = p.nombre; });
+  const sel = '*, entidades:entidad_id(nombre, tipo, entidad_paga, pago_planta_natural, pago_planta_empresa)';
+  const desembolsadosDe = async (q)=>{ const { data } = await q.eq('estado','desembolsado').gte('fecha_desembolso', mes+'-01').lt('fecha_desembolso', primerDiaMesSiguiente(mes)).order('fecha_desembolso'); return data || []; };
+  const base = c=>({ cliente:c.cliente||'', cedula:c.cedula_cliente||'', entidad:c.entidades?.nombre||'', origen:NOMBRES_ORIGEN[c.origen]||c.origen||'', monto:parseMonto(c.monto), fecha:c.fecha_desembolso||'' });
+
+  if(tipo==='oficina_aliada'){
+    const data = await desembolsadosDe(supabase.from('creditos').select(sel).eq('titular_id', persona));
+    const det = document.getElementById('liqDetalle').checked;
+    const filas = data.map(c=>{ const total = millonesExactos(c.monto) * (+c.entidades?.entidad_paga || 0), comision = +c.puntos_calculados || 0;
+      return Object.assign(base(c), { analista: c.analista_gestion_id ? (nombres[c.analista_gestion_id]||'') : '—', totalEntidad: total, pct: total ? Math.round(comision/total*1000)/10 : 0, valor: comision }); });
+    const cols = [['Cliente','cliente'],['Cédula','cedula'],['Entidad','entidad'],['Monto','monto','$'],['Fecha desembolso','fecha'],['Analista responsable','analista']];
+    if(det) cols.push(['Comisión de la entidad','totalEntidad','$'],['%','pct','%']);
+    cols.push(['Valor a liquidar','valor','$']);
+    LIQ.secciones.push({ titulo:'Créditos desembolsados', cols, filas, sumar:['monto','totalEntidad','valor'] });
+    LIQ.total = filas.reduce((s,f)=>s+f.valor,0);
+    LIQ.resumen.push(['Total a liquidar', LIQ.total]);
+
+  } else if(tipo==='analista'){
+    const fechaRef = ultimoDiaDelMes(mes);
+    const asesorIds = LIQ_PERFILES.filter(p=>p.rol==='asesor' && p.analista_id===persona).map(p=>p.id);
+    const [propios, eq] = await Promise.all([
+      desembolsadosDe(supabase.from('creditos').select(sel).eq('titular_id', persona)),
+      calcularComisionEquipoAnalista(asesorIds, persona, mes),
+    ]);
+    // Mercado natural propio
+    const filasP = propios.map(c=>Object.assign(base(c), { valor: +c.puntos_calculados || 0 }));
+    const totalP = filasP.reduce((s,f)=>s+f.valor,0);
+    // Operaciones / equipo
+    const por = ['BANCO','FINANCIERA'].flatMap(t=>(eq.detalle?.[t]?.porCredito)||[]);
+    const ids = por.map(x=>x.credito.id);
+    let extra = {};
+    for(let i=0;i<ids.length;i+=150){
+      const { data } = await supabase.from('creditos').select('id,cliente,cedula_cliente,origen,entidades:entidad_id(nombre)').in('id', ids.slice(i,i+150));
+      (data||[]).forEach(c=>{ extra[c.id] = c; });
+    }
+    const filasO = por.map(x=>{ const c = x.credito, e = extra[c.id] || {};
+      return { cliente:e.cliente||'', cedula:e.cedula_cliente||'', entidad:e.entidades?.nombre||'', titular:nombres[c.titular_id]||'—', monto:parseMonto(c.monto), fecha:c.fecha_desembolso||'', valor:x.comisionCredito||0 }; })
+      .sort((p,q)=>p.fecha.localeCompare(q.fecha));
+    const totalO = eq.comisionTotal || 0;
+    const nOps = eq.operaciones != null ? eq.operaciones : filasO.length;
+    LIQ.secciones.push({ titulo:'Operaciones gestionadas (créditos del equipo desembolsados)', cols:[['Cliente','cliente'],['Cédula','cedula'],['Titular','titular'],['Entidad','entidad'],['Monto','monto','$'],['Fecha desembolso','fecha'],['Valor','valor','$']], filas:filasO, sumar:['monto','valor'] });
+    LIQ.secciones.push({ titulo:'Mercado natural propio', cols:[['Cliente','cliente'],['Cédula','cedula'],['Entidad','entidad'],['Monto','monto','$'],['Fecha desembolso','fecha'],['Valor a liquidar','valor','$']], filas:filasP, sumar:['monto','valor'] });
+    if(eq.modo==='operacion' || eq.mixto){
+      LIQ.resumen.push(['Operaciones del mes', nOps, 'n']);
+      LIQ.resumen.push(['Valor por operación', eq.valorOperacion || 0]);
+      if(eq.mixto) LIQ.resumen.push(['Equipo antes del 17 de noviembre (regla anterior)', eq.comisionAnterior || 0]);
+      if(eq.proximo) LIQ.notas.push('Le faltan ' + eq.proximo.faltan + ' operación(es) para pasar a ' + fmtMoney(eq.proximo.valor) + ' por operación.');
+      if(nOps < 5) LIQ.notas.push('Con menos de 5 operaciones en el mes no se paga la parte de operaciones.');
+    }
+    LIQ.resumen.push(['Pago por operaciones / equipo', totalO]);
+    LIQ.resumen.push(['Mercado natural propio', totalP]);
+    LIQ.total = totalO + totalP;
+    LIQ.resumen.push(['Total a liquidar', LIQ.total]);
+    LIQ.notas.push('La ruleta de incentivos y los aceleradores se liquidan aparte.');
+
+  } else {
+    // Asesores: call center, contratado o free
+    const fechaRef = ultimoDiaDelMes(mes);
+    const cfg = await configVigente(fechaRef);
+    const vp = cfg ? cfg.valor_punto : 0;
+    const data = await desembolsadosDe(supabase.from('creditos').select(sel).eq('titular_id', persona));
+    const aj = evaluarAjusteAsesor(tipo, mes, data);
+    const filas = data.map(c=>Object.assign(base(c), { puntos: Math.round((+c.puntos_calculados||0)*100)/100, valor: comisionCreditoAsesor(c, aj, vp) }));
+    const totalPts = data.reduce((s,c)=>s+(+c.puntos_calculados||0),0);
+    const b = cfg ? calcBonoAsesor(totalPts, cfg, aj) : { comisionVariable:0, garantizado:0, bono:0, nivelAlcanzado:0 };
+    LIQ.secciones.push({ titulo:'Créditos desembolsados', cols:[['Cliente','cliente'],['Cédula','cedula'],['Entidad','entidad'],['Origen','origen'],['Monto','monto','$'],['Fecha desembolso','fecha'],['Puntos','puntos','n'],['Valor','valor','$']], filas, sumar:['monto','puntos','valor'] });
+    LIQ.resumen.push(['Puntos del mes', Math.round(totalPts*100)/100, 'n']);
+    LIQ.resumen.push(['Valor del punto', vp]);
+    LIQ.resumen.push(['Comisión variable', b.comisionVariable]);
+    if(tipo==='call_center') LIQ.resumen.push(['Garantizado' + (b.nivelAlcanzado ? ' (nivel ' + b.nivelAlcanzado + ')' : ' (no alcanzó nivel)'), b.garantizado]);
+    LIQ.total = b.bono;
+    LIQ.resumen.push(['Total a liquidar', LIQ.total]);
+    if(tipo==='planta' && aj.aplica){
+      LIQ.notas.push('Pisos del mes: bancos ' + (Math.round((aj.bancoM||0)*10)/10) + ' de ' + PLANTA_REGLA.colchonBancoMillones + ' millones (' + (aj.cumpleBanco?'cumple':'no cumple') + '), financieras ' + (Math.round((aj.finM||0)*10)/10) + ' de ' + PLANTA_REGLA.colchonFinancieraMillones + ' millones (' + (aj.cumpleFin?'cumple':'no cumple') + ').');
+      if(aj.texto) LIQ.notas.push(aj.texto.replace(/^Cumples/,'Cumple').replace(/se te paga/g,'se le paga').replace(/tu mercado natural/g,'su mercado natural').replace(/tus créditos/g,'sus créditos').replace(/Aún no llegas/,'Aún no llega') + '.');
+      if(filas.some(f=>!f.valor)) LIQ.notas.push('Los créditos con valor $0 son de la empresa y quedan bloqueados hasta cumplir el piso de su categoría.');
+    }
+    if(tipo==='free') LIQ.notas.push('Asesor free: puntos por valor del punto desde el primer millón, sin garantizado.');
+  }
   renderLiquidacion();
 }
-function columnasLiq(){
-  const det = document.getElementById('liqDetalle').checked;
-  const cols = [
-    { t:'Cliente', v:f=>f.cliente, tipo:'txt' }, { t:'Cédula', v:f=>f.cedula, tipo:'txt' },
-    { t:'Entidad', v:f=>f.entidad, tipo:'txt' }, { t:'Monto', v:f=>f.monto, tipo:'$' },
-    { t:'Fecha desembolso', v:f=>f.fecha, tipo:'txt' }, { t:'Analista responsable', v:f=>f.analista||'—', tipo:'txt' },
-  ];
-  if(det){ cols.push({ t:'Comisión de la entidad', v:f=>f.totalEntidad, tipo:'$' }, { t:'%', v:f=>Math.round(f.pct*10)/10, tipo:'%' }); }
-  cols.push({ t:'Valor a liquidar', v:f=>f.comision, tipo:'$' });
-  return cols;
+function liqCelda(col, f){
+  const v = f[col[1]];
+  if(col[2]==='$') return fmtMoney(v||0);
+  if(col[2]==='%') return (v||0) + '%';
+  if(col[2]==='n') return String(v ?? 0).replace('.', ',');
+  return escLiq(v==null||v===''?'—':v);
 }
-function celdaLiq(c, f){
-  const v = c.v(f);
-  if(c.tipo==='$') return fmtMoney(v);
-  if(c.tipo==='%') return v + '%';
-  return escLiq(v);
-}
-function totalesLiq(){
-  return {
-    n: LIQ.filas.length,
-    monto: LIQ.filas.reduce((s,f)=>s+f.monto,0),
-    totalEntidad: LIQ.filas.reduce((s,f)=>s+f.totalEntidad,0),
-    comision: LIQ.filas.reduce((s,f)=>s+f.comision,0),
-  };
-}
-function tablaLiqHTML(){
-  const cols = columnasLiq(), t = totalesLiq();
-  const fila = (f)=>'<tr>' + cols.map(c=>'<td>'+celdaLiq(c,f)+'</td>').join('') + '</tr>';
-  const pie = '<tr style="font-weight:800;background:#F7FBFC">' + cols.map((c,i)=>{
-    if(i===0) return '<td>Total ('+t.n+' crédito'+(t.n===1?'':'s')+')</td>';
-    if(c.t==='Monto') return '<td>'+fmtMoney(t.monto)+'</td>';
-    if(c.t==='Comisión de la entidad') return '<td>'+fmtMoney(t.totalEntidad)+'</td>';
-    if(c.t==='Valor a liquidar') return '<td>'+fmtMoney(t.comision)+'</td>';
+function liqTablaHTML(sec){
+  const fila = f=>'<tr>' + sec.cols.map(c=>'<td>'+liqCelda(c,f)+'</td>').join('') + '</tr>';
+  const sum = k=>sec.filas.reduce((s,f)=>s+(+f[k]||0),0);
+  const pie = '<tr style="font-weight:800;background:#F7FBFC">' + sec.cols.map((c,i)=>{
+    if(i===0) return '<td>Total ('+sec.filas.length+' crédito'+(sec.filas.length===1?'':'s')+')</td>';
+    if((sec.sumar||[]).includes(c[1])) return '<td>'+liqCelda(c, { [c[1]]: c[2]==='n' ? Math.round(sum(c[1])*100)/100 : sum(c[1]) })+'</td>';
     return '<td></td>';
   }).join('') + '</tr>';
-  return '<thead><tr>' + cols.map(c=>'<th>'+c.t+'</th>').join('') + '</tr></thead><tbody>' +
-    (LIQ.filas.length ? LIQ.filas.map(fila).join('') + pie : '<tr><td colspan="'+cols.length+'" style="text-align:center;color:var(--muted)">Sin créditos desembolsados en este mes.</td></tr>') + '</tbody>';
+  return '<table><thead><tr>' + sec.cols.map(c=>'<th>'+c[0]+'</th>').join('') + '</tr></thead><tbody>' +
+    (sec.filas.length ? sec.filas.map(fila).join('') + pie : '<tr><td colspan="'+sec.cols.length+'" style="text-align:center;color:var(--muted)">Sin créditos en este mes.</td></tr>') + '</tbody></table>';
+}
+function liqResumenHTML(){
+  if(!LIQ.resumen.length) return '';
+  return '<table style="max-width:560px"><tbody>' + LIQ.resumen.map(([t,v,k])=>`<tr${t==='Total a liquidar'?' style="font-weight:800;background:#FDF3D8"':''}><td>${escLiq(t)}</td><td style="text-align:right">${k==='n' ? String(v).replace('.',',') : fmtMoney(v||0)}</td></tr>`).join('') + '</tbody></table>';
+}
+function liqCuerpoHTML(){
+  return LIQ.secciones.map(s=>`<h3 style="font-size:14px;margin:18px 0 8px">${escLiq(s.titulo)}</h3><div style="overflow-x:auto">${liqTablaHTML(s)}</div>`).join('');
 }
 function renderLiquidacion(){
-  document.getElementById('liqTabla').innerHTML = tablaLiqHTML();
   const nota = document.getElementById('liqNota');
-  if(LIQ.filas.length){
+  document.getElementById('liqResumen').innerHTML = LIQ.persona ? liqResumenHTML() : '';
+  document.getElementById('liqTabla').innerHTML = LIQ.persona ? liqCuerpoHTML() : '<p class="sub">No hay personas de este tipo.</p>';
+  if(LIQ.persona){
     nota.style.display = '';
-    nota.innerHTML = '<b style="display:inline">Total a liquidar a ' + escLiq(LIQ.nombre) + ' en ' + nombreMesLiq(LIQ.mes) + ': ' + fmtMoney(totalesLiq().comision) + '</b>. Solo incluye créditos desembolsados dentro de ese mes.';
+    nota.innerHTML = '<b style="display:inline">Total a liquidar a ' + escLiq(LIQ.nombre) + ' (' + LIQ_TIPOS[LIQ.tipo] + ') en ' + nombreMesLiq(LIQ.mes) + ': ' + fmtMoney(LIQ.total) + '</b>. Solo incluye créditos desembolsados dentro de ese mes.' + LIQ.notas.map(n=>'<br>' + escLiq(n)).join('');
   } else nota.style.display = 'none';
 }
 function descargarLiquidacionCSV(){
-  if(!LIQ.filas.length){ alert('No hay créditos desembolsados en ese mes para descargar.'); return; }
-  const cols = columnasLiq(), t = totalesLiq();
+  if(!LIQ.persona){ alert('Escoge una persona.'); return; }
   const q = v => '"' + String(v).replace(/"/g,'""') + '"';
-  const valor = (c,f)=>{ const v = c.v(f); return c.tipo==='$' ? Math.round(v) : v; };
-  const lineas = [
-    [q('Liquidación - ' + LIQ.nombre), q(nombreMesLiq(LIQ.mes))].join(';'),
-    '',
-    cols.map(c=>q(c.t)).join(';'),
-    ...LIQ.filas.map(f=>cols.map(c=>{ const v = valor(c,f); return typeof v==='number' ? v : q(v); }).join(';')),
-    cols.map((c,i)=>{
-      if(i===0) return q('Total');
-      if(c.t==='Monto') return Math.round(t.monto);
-      if(c.t==='Comisión de la entidad') return Math.round(t.totalEntidad);
-      if(c.t==='Valor a liquidar') return Math.round(t.comision);
-      return '""';
-    }).join(';'),
-  ];
-  const blob = new Blob(['﻿' + lineas.join('\r\n')], { type:'text/csv;charset=utf-8' });
+  const val = (c,f)=>{ const v = f[c[1]]; return (c[2]==='$') ? Math.round(+v||0) : (c[2]==='n'||c[2]==='%') ? String(v??0).replace('.',',') : q(v??''); };
+  const L = [[q('Liquidación - ' + LIQ.nombre), q(LIQ_TIPOS[LIQ.tipo]), q(nombreMesLiq(LIQ.mes))].join(';'), ''];
+  LIQ.resumen.forEach(([t,v,k])=>L.push([q(t), k==='n' ? String(v).replace('.',',') : Math.round(+v||0)].join(';')));
+  LIQ.notas.forEach(n=>L.push(q(n)));
+  LIQ.secciones.forEach(s=>{
+    L.push(''); L.push(q(s.titulo)); L.push(s.cols.map(c=>q(c[0])).join(';'));
+    s.filas.forEach(f=>L.push(s.cols.map(c=>val(c,f)).join(';')));
+  });
+  const blob = new Blob(['﻿' + L.join('\r\n')], { type:'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'liquidacion_' + LIQ.nombre.replace(/[^A-Za-z0-9]+/g,'_') + '_' + LIQ.mes + '.csv';
   document.body.appendChild(a); a.click(); a.remove();
 }
 function imprimirLiquidacion(){
-  if(!LIQ.filas.length){ alert('No hay créditos desembolsados en ese mes para imprimir.'); return; }
+  if(!LIQ.persona){ alert('Escoge una persona.'); return; }
   const w = window.open('', '_blank');
   if(!w){ alert('El navegador bloqueó la ventana. Permite ventanas emergentes para esta página e intenta de nuevo.'); return; }
   w.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Liquidación ' + escLiq(LIQ.nombre) + ' ' + LIQ.mes + '</title>' +
-    '<style>body{font-family:Arial,sans-serif;color:#16293A;margin:28px}h1{font-size:20px;margin:0}h2{font-size:14px;font-weight:400;color:#6B7A89;margin:4px 0 18px}' +
-    'table{width:100%;border-collapse:collapse;font-size:12px}th{background:#16293A;color:#fff;text-align:left;padding:8px;font-size:11px}td{padding:8px;border-bottom:1px solid #E6EAEE}' +
-    '.tot{margin-top:18px;font-size:15px;font-weight:700}img{height:34px;margin-bottom:12px;display:block}</style></head><body>' +
+    '<style>body{font-family:Arial,sans-serif;color:#16293A;margin:28px}h1{font-size:20px;margin:0}h2{font-size:14px;font-weight:400;color:#6B7A89;margin:4px 0 18px}h3{font-size:13px;margin:20px 0 6px}' +
+    'table{width:100%;border-collapse:collapse;font-size:12px}th{background:#16293A;color:#fff;text-align:left;padding:8px;font-size:11px}td{padding:7px 8px;border-bottom:1px solid #E6EAEE}' +
+    '.tot{margin-top:18px;font-size:15px;font-weight:700}.nota{font-size:11.5px;color:#4A5865;margin-top:6px}img{height:34px;margin-bottom:12px;display:block}</style></head><body>' +
     '<img src="logo-credixpertos.png" alt="Credixpertos">' +
-    '<h1>Liquidación — ' + escLiq(LIQ.nombre) + '</h1><h2>' + nombreMesLiq(LIQ.mes) + ' · créditos desembolsados en el mes</h2>' +
-    '<table>' + tablaLiqHTML() + '</table>' +
-    '<div class="tot">Total a liquidar: ' + fmtMoney(totalesLiq().comision) + '</div>' +
+    '<h1>Liquidación: ' + escLiq(LIQ.nombre) + '</h1><h2>' + LIQ_TIPOS[LIQ.tipo] + ' · ' + nombreMesLiq(LIQ.mes) + ' · créditos desembolsados en el mes</h2>' +
+    liqResumenHTML() + LIQ.notas.map(n=>'<div class="nota">' + escLiq(n) + '</div>').join('') + liqCuerpoHTML() +
+    '<div class="tot">Total a liquidar: ' + fmtMoney(LIQ.total) + '</div>' +
     '</body></html>');
   w.document.close();
   w.focus();
