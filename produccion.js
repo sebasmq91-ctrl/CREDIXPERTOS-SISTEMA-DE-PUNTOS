@@ -62,10 +62,12 @@ function pdEtiqueta(vista, r){
   .sla-an>header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;background:#F4F8FA;}
   .sla-an>header b{font-size:14.5px;} .sla-an>header .chips{display:flex;gap:6px;flex-wrap:wrap;}
   .sla-fila{display:grid;grid-template-columns:minmax(170px,2fr) minmax(110px,1fr) 110px minmax(170px,1.4fr);gap:10px;align-items:center;padding:9px 14px;border-top:1px solid var(--border);font-size:12.5px;}
-  .sla-fila.vencido{background:#FEF2F2;} .sla-fila.rezagado{background:#FDF8E8;}
+  .sla-fila.vencido{background:#FEF2F2;} .sla-fila.espera{background:#FAF7FE;} .sla-fila.rezagado{background:#FDF8E8;}
   .sla-fila .n{font-weight:700;} .sla-fila .s{color:var(--muted);font-size:11.5px;}
   .sla-pill{display:inline-block;border-radius:999px;padding:3px 10px;font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;}
   .sla-pill.con{background:#FDF3D8;color:#8A6D23;} .sla-pill.rad{background:#E4F7EC;color:#1F9254;} .sla-pill.per{background:#FEE2E2;color:#991B1B;}
+  .sla-pill.esp{background:#EDE6FA;color:#5B3FA0;} .sla-pill.ges{background:#E0F2FE;color:#075985;} .sla-k.morado{border-color:#C9B8EE;background:#F5F1FC;} .sla-k.morado b{color:#5B3FA0;}
+  .pd-ov{position:fixed;inset:0;background:rgba(10,37,64,.55);z-index:95;display:flex;align-items:center;justify-content:center;padding:20px;} .pd-modal{background:#fff;border-radius:16px;max-width:520px;width:100%;max-height:92vh;overflow:auto;padding:22px 26px;} .pd-modal h2{margin:0 0 4px;font-size:19px;} .pd-modal label{display:block;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:#0E6472;margin:14px 0 5px;} .pd-modal select,.pd-modal input,.pd-modal textarea{width:100%;font-family:inherit;font-size:13.5px;padding:9px 11px;border:1px solid var(--border,#D5DDE3);border-radius:10px;box-sizing:border-box;} .pd-tipos{display:flex;gap:8px;flex-wrap:wrap;} .pd-tipo{border:1px solid #D5DDE3;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;cursor:pointer;background:#fff;font-family:inherit;} .pd-tipo.on{background:#EDE6FA;border-color:#7C5CC4;color:#5B3FA0;}
   .sla-pill.hoy{background:#E6FBFC;color:#0a5c6e;} .sla-pill.rez{background:#FDF3D8;color:#8A6D23;} .sla-pill.venc{background:#991B1B;color:#fff;}
   .sla-nota{grid-column:1/-1;background:#F4F8FA;border-left:3px solid #1AD4E0;border-radius:6px;padding:6px 10px;font-size:12px;color:var(--text);} .sla-nota b{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:#0E6472;margin-right:6px;} .sla-nota input{width:100%;font-family:inherit;font-size:12px;padding:6px 8px;border:1px solid var(--border);border-radius:8px;margin-top:4px;}
   .sla-res{border-top:1px solid var(--border);} .sla-res summary{cursor:pointer;padding:9px 14px;font-size:12px;font-weight:700;color:#1F9254;background:#F3FBF6;list-style:none;} .sla-res summary::-webkit-details-marker{display:none;}
@@ -155,22 +157,60 @@ async function pdCargarSla(){
   const d0 = new Date(a.getFullYear(), a.getMonth(), a.getDate(), 0,0,0), d1 = new Date(b.getFullYear(), b.getMonth(), b.getDate()+1, 0,0,0);
   const rP = await supabase.from('produccion_diaria').select('*').in('resultado',['radicado','perdido']).gte('resuelto_en', d0.toISOString()).lt('resuelto_en', d1.toISOString()).limit(2000);
   PD.resPer = rP.error ? [] : (rP.data || []);
+  await Promise.all([pdCargarEventos(PD.pend.concat(PD.resHoy, PD.resPer)), pdCargarEntidadesNom()]);
 }
 // Radicados del período: los resueltos como radicado en el período (cualquiera sea su fecha de envío) + los de fuera de consulta
 function pdRadPeriodo(id){ return (PD.ext||[]).filter(e=> id===undefined || (e.analista_id||null)===id).length; }
-// Tiempo de respuesta de la analista: horas hábiles entre el envío y la resolución (radicado o perdido),
-// de los clientes resueltos dentro del período. id null = sin analista; undefined = todo el equipo.
+// Tiempo de respuesta de la analista, de los clientes resueltos dentro del período (horas hábiles):
+// gestión = total menos esperas (lo que cuenta para su SLA); primera = hasta que lo tomó; total = punta a punta.
+// id null = sin analista; undefined = todo el equipo.
 function pdTiempoResp(id){
   const l = (PD.resPer||[]).filter(r=> r.resuelto_en && (id===undefined || (r.analista_id||null)===id));
-  if(!l.length) return { n:0, prom:null, max:null, venc:0 };
-  const hs = l.map(r=>pdHorasHabiles(new Date(r.created_at || (r.fecha+'T12:00:00')), new Date(r.resuelto_en)));
-  return { n:hs.length, prom:hs.reduce((s,h)=>s+h,0)/hs.length, max:Math.max(...hs), venc:hs.filter(h=>h>PD_SLA_HORAS).length };
+  if(!l.length) return { n:0 };
+  const ts = l.map(r=>pdTiempos(r));
+  const prom = f => { const v = ts.map(f).filter(x=>x!==null && x!==undefined); return v.length ? v.reduce((s,x)=>s+x,0)/v.length : null; };
+  const g = ts.map(t=>t.gestion);
+  return { n:ts.length, prom:prom(t=>t.gestion), max:Math.max(...g), venc:g.filter(h=>h>PD_SLA_HORAS).length,
+           primera:prom(t=>t.primera), total:prom(t=>t.total), conEspera:ts.filter(t=>t.espera>0).length };
 }
 function pdTiempoCelda(t, txt){
   if(!t.n) return txt ? '—' : '<span class="sub">Sin resueltos</span>';
+  const pctE = Math.round(100*t.conEspera/t.n);
+  if(txt) return pdDuracion(t.prom) + ' de gestión (' + t.n + (t.n===1?' caso':' casos')
+    + (t.primera!==null ? ', primera respuesta ' + pdDuracion(t.primera) : '')
+    + ', total con esperas ' + pdDuracion(t.total)
+    + (t.conEspera ? ', ' + pctE + '% tuvo espera' : '')
+    + (t.venc ? ', ' + t.venc + ' con más de 24 h de gestión' : '') + ')';
   const col = t.prom > PD_SLA_HORAS ? '#991B1B' : (t.prom > PD_SLA_HORAS/2 ? '#8A6D23' : '#1F9254');
-  if(txt) return pdDuracion(t.prom) + ' (' + t.n + ' casos, máx. ' + pdDuracion(t.max) + (t.venc ? ', ' + t.venc + ' con más de 24 h' : '') + ')';
-  return `<b style="color:${col}">${pdDuracion(t.prom)}</b><div class="sub">${t.n} caso(s) · máx. ${pdDuracion(t.max)}${t.venc?` · <span style="color:#991B1B;font-weight:700">${t.venc} con más de 24 h</span>`:''}</div>`;
+  return `<b style="color:${col}">${pdDuracion(t.prom)}</b> <span class="sub">de gestión</span>
+    <div class="sub">${t.n} caso(s)${t.primera!==null?' · 1a respuesta '+pdDuracion(t.primera):''} · total ${pdDuracion(t.total)}</div>
+    <div class="sub">${t.conEspera?`<span style="color:#5B3FA0;font-weight:700">${pctE}% tuvo espera</span> · `:''}máx. ${pdDuracion(t.max)}${t.venc?` · <span style="color:#991B1B;font-weight:700">${t.venc} con más de 24 h</span>`:''}</div>`;
+}
+// Esperas del período (resueltos en el período + los que siguen en consulta): por motivo y por entidad
+function pdEsperasResumen(){
+  const filas = (PD.resPer||[]).concat(PD.pend||[]);
+  const visto = new Set(), todas = [];
+  filas.forEach(r=>{ if(visto.has(r.id)) return; visto.add(r.id); pdTiempos(r).esperas.forEach(e=>todas.push(e)); });
+  const porMotivo = {}, porEnt = {};
+  todas.forEach(e=>{
+    const k = ((PD_ESPERA[e.tipo]||{}).t || 'Sin tipo') + ' · ' + (e.motivo || 'Sin motivo');
+    (porMotivo[k] = porMotivo[k] || { n:0, h:0 }); porMotivo[k].n++; porMotivo[k].h += e.h;
+    if(e.tipo === 'entidad' && e.entidad){ (porEnt[e.entidad] = porEnt[e.entidad] || { n:0, h:0 }); porEnt[e.entidad].n++; porEnt[e.entidad].h += e.h; }
+  });
+  const motivos = Object.entries(porMotivo).map(([k,v])=>({ k, n:v.n, prom:v.h/v.n })).sort((a,b)=>b.n-a.n);
+  const entidades = Object.entries(porEnt).map(([id,v])=>({ nombre:PD.entNom[id]||'—', n:v.n, prom:v.h/v.n })).sort((a,b)=>b.prom-a.prom);
+  return { n:todas.length, motivos, entidades };
+}
+function pdEsperasHTML(pdf){
+  const E = pdEsperasResumen();
+  if(!E.n) return pdf ? '' : `<div class="card" style="margin-top:18px"><h2>Esperas</h2><p class="sub">No hubo clientes en espera en este período.</p></div>`;
+  const tM = `<table><thead><tr><th>De quién y motivo</th><th>Veces</th><th>Espera promedio</th></tr></thead><tbody>${E.motivos.map(x=>`<tr><td>${pdEsc(x.k)}</td><td>${x.n}</td><td>${pdDuracion(x.prom)}</td></tr>`).join('')}</tbody></table>`;
+  const tE = E.entidades.length ? `<table><thead><tr><th>Entidad</th><th>Veces que se esperó</th><th>Espera promedio</th></tr></thead><tbody>${E.entidades.map(x=>`<tr><td><b>${pdEsc(x.nombre)}</b></td><td>${x.n}</td><td>${pdDuracion(x.prom)}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">Ninguna espera por entidad en este período.</p>';
+  if(pdf) return `<h3>Esperas por motivo</h3>${tM}<h3>Entidades que más demoran en responder</h3>${tE}`;
+  return `<div class="card" style="margin-top:18px"><h2>Esperas del período</h2>
+    <p class="sub">Cuántas veces los clientes quedaron detenidos y cuánto duró en promedio cada espera (horas hábiles). Incluye los resueltos en el período y los que siguen en consulta.</p>
+    <div class="grid2" style="gap:18px"><div><h3 style="font-size:14px;margin:0 0 8px">Por motivo</h3><div style="overflow-x:auto">${tM}</div></div>
+      <div><h3 style="font-size:14px;margin:0 0 8px">Entidades que más demoran en responder</h3><div style="overflow-x:auto">${tE}</div></div></div></div>`;
 }
 function pdPerPeriodo(id){ return (PD.resPer||[]).filter(r=>r.resultado==='perdido' && (id===undefined || (r.analista_id||null)===id)).length; }
 // Horas hábiles entre dos momentos (solo cuentan los días hábiles)
@@ -189,34 +229,102 @@ function pdDuracion(h){
   if(h < 24) return Math.floor(h) + ' h ' + Math.round((h%1)*60) + ' min';
   return Math.floor(h/24) + ' d ' + Math.round(h%24) + ' h';
 }
-// Estado de una fila para el SLA
-function pdSlaInfo(r, ahora){
-  const creado = new Date(r.created_at || (r.fecha + 'T12:00:00'));
-  if(r.resultado === 'en_consulta'){
-    const h = pdHorasHabiles(creado, ahora);
-    return { h, venc: h > PD_SLA_HORAS, rez: r.fecha < pdHoy(), pct: Math.min(100, 100*h/PD_SLA_HORAS) };
+// ---------- Estados de gestión (SQL 38) ----------
+const PD_GESTION = { sin_tomar:'Sin tomar', en_gestion:'En gestión', en_espera:'En espera' };
+const PD_ESPERA = {
+  cliente: { t:'Del cliente', m:['Documentos o desprendibles','No contesta','Firma pendiente','Autorización de consulta','Otro'] },
+  entidad: { t:'De la entidad', m:['Respuesta de viabilidad','Preaprobación','Certificado de deuda','Visita o validación','Otro'] },
+  asesor:  { t:'Del asesor', m:['Falta información del asesor','Otro'] },
+};
+const PD_ESPERA_AMAR = 48, PD_ESPERA_ROJO = 120;   // 2 y 5 días hábiles en espera
+PD.ev = {}; PD.entNom = PD.entNom || {};
+async function pdCargarEventos(filas){
+  const ids = [...new Set((filas||[]).map(r=>r.id))].filter(id=>!(id in PD.ev));
+  for(let i=0;i<ids.length;i+=120){
+    const lote = ids.slice(i, i+120);
+    const { data, error } = await supabase.from('produccion_eventos').select('*').in('produccion_id', lote).order('creado_en');
+    if(error) return;   // sin el SQL 38: se mide como antes
+    lote.forEach(id=>{ PD.ev[id] = []; });
+    (data||[]).forEach(e=>{ (PD.ev[e.produccion_id] = PD.ev[e.produccion_id] || []).push(e); });
   }
-  const fin = r.resuelto_en ? new Date(r.resuelto_en) : ahora;
-  const h = pdHorasHabiles(creado, fin);
-  return { h, venc: h > PD_SLA_HORAS, rez: false, pct: Math.min(100, 100*h/PD_SLA_HORAS), resuelto:true };
+}
+async function pdCargarEntidadesNom(){
+  if(Object.keys(PD.entNom).length) return;
+  const { data } = await supabase.from('entidades').select('id,nombre');
+  (data||[]).forEach(e=>{ PD.entNom[e.id] = e.nombre; });
+}
+// Tiempos de un cliente: total, en espera, de gestión (total - espera) y primera respuesta, en horas hábiles
+function pdTiempos(r, ahora){
+  ahora = ahora || new Date();
+  const creado = new Date(r.created_at || (r.fecha + 'T12:00:00'));
+  const resuelto = r.resultado !== 'en_consulta';
+  const fin = resuelto ? (r.resuelto_en ? new Date(r.resuelto_en) : creado) : ahora;
+  let ev = (PD.ev[r.id] || []).map(e=>({ estado:e.estado, tipo:e.espera_tipo, motivo:e.espera_motivo, entidad:e.espera_entidad_id, t:new Date(e.creado_en) })).sort((a,b)=>a.t-b.t);
+  if(!ev.length){
+    ev = [{ estado:'sin_tomar', t:creado }];
+    if(!resuelto && r.gestion && r.gestion !== 'sin_tomar')
+      ev.push({ estado:r.gestion, tipo:r.espera_tipo, motivo:r.espera_motivo, entidad:r.espera_entidad_id, t:new Date(r.espera_desde || r.tomado_en || creado) });
+    if(resuelto && r.resuelto_en) ev.push({ estado:r.resultado, t:new Date(r.resuelto_en) });
+  }
+  let total = 0, espera = 0, esperaActual = null; const esperas = [];
+  ev.forEach((e,i)=>{
+    if(e.estado === 'radicado' || e.estado === 'perdido') return;
+    const a = e.t < creado ? creado : e.t, b = i+1 < ev.length ? (ev[i+1].t > fin ? fin : ev[i+1].t) : fin;
+    if(b <= a) return;
+    const h = pdHorasHabiles(a, b); total += h;
+    if(e.estado === 'en_espera'){
+      espera += h; esperas.push({ tipo:e.tipo, motivo:e.motivo, entidad:e.entidad, h });
+      if(i === ev.length-1 && !resuelto) esperaActual = { tipo:e.tipo, motivo:e.motivo, entidad:e.entidad, h };
+    }
+  });
+  const tom = ev.find(e=>e.estado !== 'sin_tomar');
+  const primera = tom ? pdHorasHabiles(creado, tom.t < creado ? creado : (tom.t > fin ? fin : tom.t)) : null;
+  return { total, espera, gestion: Math.max(0, total - espera), primera, sinTomar: !tom && !resuelto, esperas, esperaActual };
+}
+function pdEstadoActual(r){ return r.resultado === 'en_consulta' ? (r.gestion || 'sin_tomar') : r.resultado; }
+// Lista desplegable del estado (panel de la analista)
+function pdSelEstadoHTML(r, notaId){
+  const act = pdEstadoActual(r);
+  const ops = { sin_tomar:'Sin tomar', en_gestion:'En gestión', en_espera:'En espera…', radicado:'Radicado', perdido:'Perdido' };
+  return `<select class="pd-sel" style="width:auto;font-weight:700" title="Estado del cliente" onchange="paEstado('${r.id}', this.value, (document.getElementById('${notaId}')||{}).value||'')">
+    ${Object.keys(ops).map(k=>`<option value="${k}" ${act===k?'selected':''}>${ops[k]}</option>`).join('')}</select>`;
+}
+
+// Estado de una fila para el SLA (el reloj de la analista se detiene mientras está en espera)
+function pdSlaInfo(r, ahora){
+  const T = pdTiempos(r, ahora);
+  const h = T.gestion;
+  const base = { h, T, venc: h > PD_SLA_HORAS, pct: Math.min(100, 100*h/PD_SLA_HORAS) };
+  if(r.resultado === 'en_consulta') return Object.assign(base, { rez: r.fecha < pdHoy(), espera: r.gestion === 'en_espera' });
+  return Object.assign(base, { rez:false, resuelto:true });
 }
 function pdSlaFilaHTML(r, ahora, nombreAsesor, editable){
-  const i = pdSlaInfo(r, ahora);
-  const est = { en_consulta:['con','En consulta'], radicado:['rad','Radicado'], perdido:['per','Perdido'] }[r.resultado] || ['con', r.resultado];
+  const i = pdSlaInfo(r, ahora), T = i.T, act = pdEstadoActual(r);
+  const est = { sin_tomar:['con','Sin tomar'], en_gestion:['ges','En gestión'], en_espera:['esp','En espera'], radicado:['rad','Radicado'], perdido:['per','Perdido'] }[act] || ['con', act];
   const color = i.venc ? '#991B1B' : (i.pct > 60 ? '#C99A2E' : '#1F9254');
-  const marca = r.resultado==='en_consulta'
-    ? (i.venc ? '<span class="sla-pill venc">Pasó de 1 día</span>' : (i.rez ? '<span class="sla-pill rez">Rezagado de ayer</span>' : '<span class="sla-pill hoy">De hoy</span>'))
+  let marca = '';
+  if(r.resultado === 'en_consulta'){
+    if(i.espera && T.esperaActual){
+      const he = T.esperaActual.h;
+      marca = he > PD_ESPERA_ROJO ? '<span class="sla-pill venc">En espera más de 5 días</span>' : (he > PD_ESPERA_AMAR ? '<span class="sla-pill rez">En espera más de 2 días</span>' : '<span class="sla-pill esp">Reloj detenido</span>');
+    } else marca = i.venc ? '<span class="sla-pill venc">Pasó de 1 día</span>' : (i.rez ? '<span class="sla-pill rez">Rezagado de ayer</span>' : '<span class="sla-pill hoy">De hoy</span>');
+  }
+  const extraEsp = T.espera > 0 ? ' · ' + pdDuracion(T.espera) + ' en espera' : '';
+  const tiempo = r.resultado === 'en_consulta'
+    ? (T.sinTomar ? 'Sin tomar hace ' + pdDuracion(T.total) : 'Gestión: ' + pdDuracion(i.h) + extraEsp)
+    : 'Resuelto: ' + pdDuracion(i.h) + ' de gestión' + extraEsp;
+  const espera = (r.resultado === 'en_consulta' && r.gestion === 'en_espera')
+    ? `<div class="sla-nota" style="border-left-color:#7C5CC4;background:#F5F1FC"><b style="color:#5B3FA0">En espera · ${pdEsc((PD_ESPERA[r.espera_tipo]||{}).t||'')}</b>${pdEsc(r.espera_motivo||'')}${r.espera_entidad_id && PD.entNom[r.espera_entidad_id] ? ' · ' + pdEsc(PD.entNom[r.espera_entidad_id]) : ''}${r.espera_nota ? ' · ' + pdEsc(r.espera_nota) : ''}${T.esperaActual ? ' · lleva ' + pdDuracion(T.esperaActual.h) : ''}${r.espera_fecha ? ' · respuesta esperada ' + pdEsc(pdDia(r.espera_fecha)) : ''}</div>`
     : '';
-  const tiempo = r.resultado==='en_consulta' ? 'Lleva '+pdDuracion(i.h)+' en consulta' : 'Resuelto en '+pdDuracion(i.h);
-  return `<div class="sla-fila ${i.venc && r.resultado==='en_consulta' ? 'vencido' : (i.rez ? 'rezagado' : '')}">
+  return `<div class="sla-fila ${i.espera ? 'espera' : (i.venc && r.resultado==='en_consulta' ? 'vencido' : (i.rez ? 'rezagado' : ''))}">
     <div><div class="n">${pdEsc(r.cliente||'Sin nombre')}</div><div class="s">${pdEsc(r.codigo_crm)}${r.cedula?' · '+pdEsc(r.cedula):''}</div></div>
     <div class="s">Asesor: ${pdEsc(nombreAsesor(r.asesor_id))}<br>Enviado ${pdEsc(pdDia(r.fecha))}</div>
     <div><span class="sla-pill ${est[0]}">${est[1]}</span></div>
-    <div>${marca}<div class="s" style="margin-top:3px">${tiempo}</div><div class="sla-barra"><i style="width:${i.pct}%;background:${color}"></i></div></div>
+    <div>${marca}<div class="s" style="margin-top:3px">${tiempo}</div><div class="sla-barra"><i style="width:${i.pct}%;background:${i.espera ? '#7C5CC4' : color}"></i></div></div>
+    ${espera}
     ${editable
       ? `<div class="sla-nota"><b>Mi nota</b><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <select class="pd-sel" style="width:auto;font-weight:700" title="Resultado del cliente" onchange="paMarcar('${r.id}', this.value, document.getElementById('slaNota_${r.id}').value)">
-            ${Object.keys(PD_RESULTADOS).map(k=>`<option value="${k}" ${r.resultado===k?'selected':''}>${k==='en_consulta'?'En consulta (pendiente)':PD_RESULTADOS[k]}</option>`).join('')}</select>
+          ${pdSelEstadoHTML(r, 'slaNota_' + r.id)}
           <input type="text" id="slaNota_${r.id}" style="flex:1;min-width:220px" placeholder="Escribe aquí una nota o comentario sobre este cliente" value="${pdEsc(r.motivo||'')}" onchange="paNota('${r.id}', this.value)"></div></div>`
       : (r.motivo ? `<div class="sla-nota"><b>Nota de la analista</b>${pdEsc(r.motivo)}</div>` : '')}
     ${(r.resultado==='perdido' && (r.causales||[]).length) ? `<div class="sla-nota"><b>Causales</b>${r.causales.map(pdEsc).join(' · ')}</div>` : ''}
@@ -226,23 +334,29 @@ function pdSlaPanelHTML(pend, resHoy, nombreAnalista, nombreAsesor, porAnalista,
   const ahora = new Date(), hoy = pdHoy();
   const info = pend.map(r=>({ r, i:pdSlaInfo(r, ahora) }));
   const nHoy = info.filter(x=>!x.i.rez).length, nRez = info.filter(x=>x.i.rez).length, nVen = info.filter(x=>x.i.venc).length;
+  const nEsp = info.filter(x=>x.i.espera).length, nEsp5 = info.filter(x=>x.i.espera && x.i.T.esperaActual && x.i.T.esperaActual.h > PD_ESPERA_ROJO).length;
+  const nSin = info.filter(x=>x.i.T.sinTomar).length;
   const resumen = `<div class="sla-resumen">
     <div class="sla-k"><small>En consulta ahora</small><b>${pend.length}</b></div>
     <div class="sla-k"><small>Llegaron hoy</small><b>${nHoy}</b></div>
     <div class="sla-k ${nRez?'amar':''}"><small>Rezagados de días anteriores</small><b>${nRez}</b></div>
-    <div class="sla-k ${nVen?'rojo':''}"><small>Pasaron de 1 día</small><b>${nVen}</b></div>
+    <div class="sla-k"><small>Sin tomar</small><b>${nSin}</b></div>
+    <div class="sla-k ${nVen?'rojo':''}"><small>Pasaron de 1 día de gestión</small><b>${nVen}</b></div>
+    <div class="sla-k ${nEsp?'morado':''}"><small>En espera (reloj detenido)</small><b>${nEsp}</b></div>
+    ${nEsp5 ? `<div class="sla-k rojo"><small>En espera más de 5 días</small><b>${nEsp5}</b></div>` : ''}
     <div class="sla-k"><small>Resueltos hoy</small><b>${resHoy.length}</b></div></div>`;
   const ids = porAnalista ? [...new Set(pend.concat(resHoy).map(r=>r.analista_id||''))] : [''];
   const bloques = ids.map(id=>{
     const p = pend.filter(r=>(porAnalista ? (r.analista_id||'') : '')===id || !porAnalista);
     const h = resHoy.filter(r=>(porAnalista ? (r.analista_id||'') : '')===id || !porAnalista);
-    const ver = p.filter(r=>pdSlaInfo(r,ahora).venc).length, rez = p.filter(r=>r.fecha<hoy).length;
+    const ver = p.filter(r=>pdSlaInfo(r,ahora).venc).length, rez = p.filter(r=>r.fecha<hoy).length, esp = p.filter(r=>r.gestion==='en_espera').length;
     const filasP = p.map(r=>pdSlaFilaHTML(r, ahora, nombreAsesor, editable)).join('') || '<div class="sla-fila"><div class="s" style="grid-column:1/-1">Sin clientes pendientes.</div></div>';
     const filasR = h.length ? `<details class="sla-res"><summary>Resueltos hoy (${h.length}) · ver</summary>${h.map(r=>pdSlaFilaHTML(r, ahora, nombreAsesor, editable)).join('')}</details>` : '';
     const filas = filasP + filasR;
     const titulo = porAnalista ? (id ? nombreAnalista(id) : 'Sin analista asignada') : 'Mis clientes';
     return `<div class="sla-an"><header><b>${pdEsc(titulo)}</b><div class="chips">
       <span class="sla-pill con">${p.length} en consulta</span>
+      ${esp?`<span class="sla-pill esp">${esp} en espera</span>`:''}
       ${rez?`<span class="sla-pill rez">${rez} rezagado(s)</span>`:''}
       ${ver?`<span class="sla-pill venc">${ver} pasó de 1 día</span>`:''}
       ${h.length?`<span class="sla-pill rad">${h.length} resuelto(s) hoy</span>`:''}</div></header>${filas}</div>`;
@@ -450,11 +564,12 @@ function pdRender(){
       <h2>Producción de analistas</h2>
       <p class="sub">De los clientes que los asesores enviaron a consulta en este período, cuántos pasaron a radicación o a perdidos, por analista. ${PD.autoN?`<b>${PD.autoN} cliente(s) pasaron solos a radicado porque su cédula ya tiene un crédito radicado.</b>`:''}</p>
       <div style="overflow-x:auto"><table>
-        <thead><tr><th>Analista</th><th>Recibidos de asesores</th><th>En consulta</th><th>Perdidos</th><th>% perdidos</th><th>Radicados en el período</th><th>Tiempo promedio de respuesta</th></tr></thead>
+        <thead><tr><th>Analista</th><th>Recibidos de asesores</th><th>En consulta</th><th>Perdidos</th><th>% perdidos</th><th>Radicados en el período</th><th>Tiempo de respuesta (sin esperas)</th></tr></thead>
         <tbody>${filasAn}</tbody></table></div>
-      ${(()=>{ const t = pdTiempoResp(); return t.n ? `<div class="note"><b>Tiempo promedio del equipo:</b> ${pdTiempoCelda(t, true)}. Se mide en horas hábiles (sin sábados, domingos ni festivos), desde que el asesor envía el cliente hasta que la analista lo marca como radicado o perdido, para los clientes resueltos en este período.</div>` : ''; })()}
+      ${(()=>{ const t = pdTiempoResp(); return t.n ? `<div class="note"><b>Tiempo promedio del equipo:</b> ${pdTiempoCelda(t, true)}. Se mide en horas hábiles (sin sábados, domingos ni festivos), desde que el asesor envía el cliente hasta que la analista lo marca como radicado o perdido, descontando el tiempo en espera del cliente, la entidad o el asesor. Solo clientes resueltos en este período.</div>` : ''; })()}
       <div class="note"><b>Radicados en el período</b> sale del consolidado: todo crédito con fecha de radicación dentro del período que esté asignado a la analista (como titular, como analista que lo gestionó o como analista asignada del asesor), sin importar la fuente ni cuándo se creó el cliente. Recibidos, en consulta y perdidos son de los clientes enviados a consulta en este período.</div>
     </div>
+    ${pdEsperasHTML(false)}
     <div class="card" style="margin-top:18px">
       <h2>Créditos radicados en el período</h2>
       <p class="sub">Tomados del consolidado. Cada uno suma a la analista asignada, venga o no de la lista de consulta.</p>
@@ -524,7 +639,7 @@ async function pdResultado(id, v){
     abrirModalPerdido(id, { motivo:r.motivo, onCancel:()=>pdRender(), onDone: async()=>{ await pdCargar(); pdRender(); } });
     return;
   }
-  let ok = await pdActualiza(id,{ resultado:v, causales:null, entidades_revisadas:null });
+  let ok = await pdActualiza(id,{ resultado:v, causales:[], entidades_revisadas:[] });
   if(!ok){ await pdCargar(); ok = await pdActualiza(id,{ resultado:v }); }   // sin el SQL 34 todavía
   if(ok) pdRender();
 }
@@ -573,6 +688,8 @@ async function paCargar(){
   PA.pend = rE.data || []; PA.resHoy = rH.error ? [] : (rH.data || []);
   if(typeof bvCargarTextos==='function') await bvCargarTextos();
   PD.festivos = new Set((rF.data||[]).map(x=>x.fecha));
+  PD.ev = {};
+  await Promise.all([pdCargarEventos(PA.pend.concat(PA.resHoy)), pdCargarEntidadesNom()]);
 }
 function paRender(){
   const hoy = pdHoy(), c = pdCuenta(PA.filas);
@@ -585,13 +702,12 @@ function paRender(){
       <div><b>${pdEsc(r.codigo_crm)}</b> · ${pdEsc(r.cliente||'Sin nombre')}${r.cedula?` <span class="sub">· ${pdEsc(r.cedula)}</span>`:''}
         <span class="sub" style="margin-left:6px">Asesor: ${pdEsc(PA.nombres[r.asesor_id]||'—')} · ${pdEsc(PD_CANALES[r.canal]||r.canal)} · ${pdEsc(pdDia(r.fecha))}</span></div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-        <select class="pd-sel" onchange="paMarcar('${r.id}', this.value, document.getElementById('paMot_${r.id}').value)">
-          ${Object.keys(PD_RESULTADOS).map(k=>`<option value="${k}" ${r.resultado===k?'selected':''}>${PD_RESULTADOS[k]}</option>`).join('')}</select>
+        ${pdSelEstadoHTML(r, 'paMot_' + r.id)}
         <input class="pd-mot" id="paMot_${r.id}" type="text" placeholder="Nota o motivo (lo ve el coordinador)" value="${pdEsc(r.motivo||'')}"
-          onchange="paMarcar('${r.id}', this.parentNode.querySelector('select').value, this.value)">
+          onchange="paNota('${r.id}', this.value)">
       </div></div>`).join('') || '<p class="sub">Sin clientes en este período.</p>';
   const slaMio = `<div class="card" style="margin-bottom:18px"><h2>Mis clientes pendientes y tiempo en consulta</h2>
-      <p class="sub">Todo lo que tienes en consulta, de cualquier día. Si un cliente lleva más de ${PD_SLA_HORAS} horas hábiles sin resolverse, sale en rojo. Lo de días anteriores aparece como rezagado.</p>
+      <p class="sub">Todo lo que tienes en consulta, de cualquier día. Cambia el estado a <b>En gestión</b> apenas lo tomes y a <b>En espera</b> cuando dependas del cliente, la entidad o el asesor: mientras está en espera tu reloj se detiene. Si pasa de ${PD_SLA_HORAS} horas hábiles de gestión, sale en rojo.</p>
       ${pdSlaPanelHTML(PA.pend||[], PA.resHoy||[], ()=>'', id=>PA.nombres[id]||'—', false, true)}</div>`;
   const saludo = (typeof bienvenidaAnalistaHTML==='function') ? bienvenidaAnalistaHTML(PA.opts.nombre, PA.pend||[], PA.resHoy||[], PA.nombres) : '';
   PA.el.innerHTML = saludo + slaMio + `
@@ -635,7 +751,55 @@ async function paNota(id, texto){
   const r = (PA.pend||[]).concat(PA.resHoy||[], PA.filas).find(x=>x.id===id); if(!r) return;
   const { error } = await supabase.rpc('analista_marcar_resultado', { p_id:id, p_resultado:r.resultado, p_motivo:(texto||'').trim() || null });
   if(error){ alert('No se pudo guardar la nota: '+error.message); return; }
+  // Escribir una nota en un cliente sin tomar lo pasa a "En gestión"
+  if(r.resultado==='en_consulta' && (r.gestion||'sin_tomar')==='sin_tomar'){ await supabase.rpc('analista_gestion', { p_id:id, p_gestion:'en_gestion' }); delete PD.ev[id]; }
   await paCargar(); paRender();
+}
+async function paEstado(id, v, nota){
+  if(v === 'radicado' || v === 'perdido') return paMarcar(id, v, nota);
+  if(v === 'en_espera') return abrirModalEspera(id);
+  const { error } = await supabase.rpc('analista_gestion', { p_id:id, p_gestion:v });
+  if(error){ alert('No se pudo guardar: ' + error.message + ' (¿ya ejecutaste el SQL 38?)'); }
+  delete PD.ev[id]; await paCargar(); paRender();
+}
+const PDE = { tipo:'cliente' };
+async function abrirModalEspera(id){
+  const r = (PA.pend||[]).concat(PA.resHoy||[], PA.filas||[]).find(x=>x.id===id) || {};
+  PDE.id = id; PDE.tipo = r.espera_tipo || 'cliente';
+  if(!PDE.entidades){ const { data } = await supabase.rpc('entidades_para_revision'); PDE.entidades = data || Object.keys(PD.entNom).map(k=>({ id:k, nombre:PD.entNom[k] })); }
+  let ov = document.getElementById('pdEspOv');
+  if(!ov){ ov = document.createElement('div'); ov.id = 'pdEspOv'; ov.className = 'pd-ov'; document.body.appendChild(ov); }
+  ov.style.display = 'flex';
+  ov.innerHTML = `<div class="pd-modal">
+    <h2>Poner en espera</h2>
+    <p class="sub" style="margin:0">${pdEsc(r.cliente||'')}. Mientras esté en espera tu reloj de gestión se detiene.</p>
+    <label>¿De quién estás esperando?</label>
+    <div class="pd-tipos">${Object.keys(PD_ESPERA).map(k=>`<button type="button" class="pd-tipo ${PDE.tipo===k?'on':''}" onclick="pdeTipo('${k}')">${PD_ESPERA[k].t}</button>`).join('')}</div>
+    <label>Motivo</label><select id="pdeMot"></select>
+    <div id="pdeEntBox"><label>Entidad</label><select id="pdeEnt"><option value="">Escoge la entidad</option>${(PDE.entidades||[]).map(e=>`<option value="${e.id}" ${r.espera_entidad_id===e.id?'selected':''}>${pdEsc(e.nombre)}</option>`).join('')}</select></div>
+    <label>Nota (qué falta exactamente)</label><input type="text" id="pdeNota" value="${pdEsc(r.espera_nota||'')}" placeholder="Ej: cliente manda el desprendible en la tarde">
+    <label>¿Para cuándo esperas la respuesta? (opcional)</label><input type="date" id="pdeFecha" value="${r.espera_fecha||''}">
+    <div class="msg" id="pdeMsg" style="display:none"></div>
+    <div class="row-actions" style="margin-top:16px"><button class="btn btn-primary" onclick="pdeGuardar()">Poner en espera</button>
+      <button class="btn btn-ghost" onclick="pdeCerrar()">Cancelar</button></div></div>`;
+  pdeTipo(PDE.tipo, r.espera_motivo);
+}
+function pdeTipo(t, motivo){
+  PDE.tipo = t;
+  document.querySelectorAll('#pdEspOv .pd-tipo').forEach((b,i)=>b.classList.toggle('on', Object.keys(PD_ESPERA)[i]===t));
+  document.getElementById('pdeMot').innerHTML = PD_ESPERA[t].m.map(m=>`<option ${m===motivo?'selected':''}>${pdEsc(m)}</option>`).join('');
+  document.getElementById('pdeEntBox').style.display = t==='entidad' ? 'block' : 'none';
+}
+function pdeCerrar(){ const ov = document.getElementById('pdEspOv'); if(ov) ov.style.display = 'none'; paRender(); }
+async function pdeGuardar(){
+  const m = document.getElementById('pdeMsg');
+  const motivo = document.getElementById('pdeMot').value, nota = document.getElementById('pdeNota').value.trim();
+  const ent = PDE.tipo==='entidad' ? (document.getElementById('pdeEnt').value || null) : null;
+  if(motivo==='Otro' && !nota){ m.className='msg err'; m.textContent='Si el motivo es "Otro", escribe en la nota qué falta.'; m.style.display='block'; return; }
+  const { error } = await supabase.rpc('analista_gestion', { p_id:PDE.id, p_gestion:'en_espera', p_tipo:PDE.tipo, p_motivo:motivo, p_entidad:ent, p_nota:nota||null, p_fecha:document.getElementById('pdeFecha').value||null });
+  if(error){ m.className='msg err'; m.textContent='No se pudo guardar: ' + error.message + ' (¿ya ejecutaste el SQL 38?)'; m.style.display='block'; return; }
+  document.getElementById('pdEspOv').style.display = 'none';
+  delete PD.ev[PDE.id]; await paCargar(); paRender();
 }
 async function paMarcar(id, resultado, motivo){
   const prev = (PA.pend||[]).concat(PA.resHoy||[], PA.filas).find(x=>x.id===id);
@@ -713,8 +877,8 @@ function pdInformeHTML(){
     const ids = [...new Set(PD.analistas.map(a=>a.id).concat(PD.filas.map(r=>r.analista_id).filter(Boolean), (PD.resPer||[]).map(r=>r.analista_id).filter(Boolean), (PD.ext||[]).map(e=>e.analista_id).filter(Boolean)))];
     const ls = ids.map(id=>({ id, n:pdNombreAnalista(id), c:pdCuenta(PD.filas.filter(r=>r.analista_id===id)), t:pdRadPeriodo(id) }));
     const sin = PD.filas.filter(r=>!r.analista_id); if(sin.length) ls.push({ id:null, n:'Sin analista', c:pdCuenta(sin), t:pdRadPeriodo(null) });
-    analistas = `<h3>Producción de analistas</h3><table><thead><tr><th>Analista</th><th>Recibidos de asesores</th><th>En consulta</th><th>Perdidos</th><th>% perdidos</th><th>Radicados en el período</th><th>Tiempo prom. de respuesta</th></tr></thead><tbody>${ls.map(x=>`<tr><td><b>${pdEsc(x.n)}</b></td><td>${x.c.n}</td><td>${x.c.con}</td><td>${x.c.per}</td><td>${pdPct(x.c.per,x.c.n)}</td><td><b>${x.t||0}</b></td><td>${pdTiempoCelda(pdTiempoResp(x.id))}</td></tr>`).join('')||'<tr><td colspan="7">Sin registros.</td></tr>'}</tbody></table>
-    <p class="nota">${(()=>{ const t = pdTiempoResp(); return t.n ? '<b>Tiempo promedio del equipo:</b> ' + pdTiempoCelda(t, true) + '. En horas hábiles, desde el envío del asesor hasta que la analista lo marca radicado o perdido. ' : ''; })()}Radicados en el período: del consolidado, todo crédito radicado dentro del período asignado a la analista, sin importar la fuente ni la fecha en que se creó el cliente.</p>`;
+    analistas = `<h3>Producción de analistas</h3><table><thead><tr><th>Analista</th><th>Recibidos de asesores</th><th>En consulta</th><th>Perdidos</th><th>% perdidos</th><th>Radicados en el período</th><th>Tiempo de respuesta (sin esperas)</th></tr></thead><tbody>${ls.map(x=>`<tr><td><b>${pdEsc(x.n)}</b></td><td>${x.c.n}</td><td>${x.c.con}</td><td>${x.c.per}</td><td>${pdPct(x.c.per,x.c.n)}</td><td><b>${x.t||0}</b></td><td>${pdTiempoCelda(pdTiempoResp(x.id))}</td></tr>`).join('')||'<tr><td colspan="7">Sin registros.</td></tr>'}</tbody></table>
+    <p class="nota">${(()=>{ const t = pdTiempoResp(); return t.n ? '<b>Tiempo promedio del equipo:</b> ' + pdTiempoCelda(t, true) + '. En horas hábiles, desde el envío del asesor hasta que la analista lo marca radicado o perdido, descontando las esperas. ' : ''; })()}Radicados en el período: del consolidado, todo crédito radicado dentro del período asignado a la analista, sin importar la fuente ni la fecha en que se creó el cliente.</p>`;
   }
 
   const cn = Object.keys(PD_CANALES).map(k=>({ n:PD_CANALES[k], c:pdCuenta(PD.filas.filter(r=>r.canal===k)) })).filter(x=>x.c.n);
@@ -733,7 +897,7 @@ function pdInformeHTML(){
     ${kp}
     <h3>Enviados a consulta por asesor</h3>${grafico}
     <h3>Rendimiento por asesor</h3>${tablaA}
-    ${porDia}${analistas}${extBloque}${canales}${dirNota}
+    ${porDia}${analistas}${auto ? '' : pdEsperasHTML(true)}${extBloque}${canales}${dirNota}
     ${detalle}
     <p class="nota">Listo para consulta: el cliente ya envió toda la información para pasarlo al analista. ${PD.meta?`Meta diaria: ${PD.meta} por asesor por día hábil (${hab.length} día(s) hábil(es) transcurrido(s) en el período).`:'Meta diaria sin definir.'} Informe generado el ${new Date().toLocaleString('es-CO')}.</p>`;
 }
@@ -841,9 +1005,18 @@ function pdWhatsappTexto(){
   const tLs = tIds.map(id=>({ n:pdNombreAnalista(id), t:pdTiempoResp(id) })).filter(x=>x.t.n).sort((a,b)=>a.t.prom-b.t.prom);
   if(tLs.length){
     L.push('');
-    L.push('*Tiempo promedio de respuesta*');
-    tLs.forEach(x=>L.push('- ' + x.n + ': *' + pdDuracion(x.t.prom) + '* (' + x.t.n + (x.t.n===1?' caso':' casos') + (x.t.venc ? ', ' + x.t.venc + ' con más de 24 h' : '') + ')'));
+    L.push('*Tiempo promedio de gestión* (sin contar esperas)');
+    tLs.forEach(x=>L.push('- ' + x.n + ': *' + pdDuracion(x.t.prom) + '* (' + x.t.n + (x.t.n===1?' caso':' casos') + (x.t.conEspera ? ', ' + x.t.conEspera + ' con espera' : '') + (x.t.venc ? ', ' + x.t.venc + ' con más de 24 h' : '') + ')'));
   }
+  const ahoraWA = new Date(), espWA = (PD.pend||[]).filter(r=>r.gestion==='en_espera');
+  if(espWA.length){
+    const tipos = {}; espWA.forEach(r=>{ const k = (PD_ESPERA[r.espera_tipo]||{}).t || 'Otro'; tipos[k] = (tipos[k]||0)+1; });
+    const largos = espWA.filter(r=>{ const t = pdTiempos(r, ahoraWA).esperaActual; return t && t.h > PD_ESPERA_ROJO; }).length;
+    L.push('');
+    L.push('*En espera ahora:* ' + espWA.length + ' (' + Object.entries(tipos).map(([k,v])=>k.toLowerCase() + ': ' + v).join(', ') + ')' + (largos ? ' | *' + largos + ' con más de 5 días*' : ''));
+  }
+  const entWA = pdEsperasResumen().entidades.slice(0,3);
+  if(entWA.length){ L.push('Entidades que más demoran: ' + entWA.map(x=>x.nombre + ' (' + pdDuracion(x.prom) + ')').join(', ')); }
   L.push('');
   L.push('*Asesores* (enviados a consulta' + (metaPer ? ', meta ' + metaPer : '') + ')');
   const filas = PD.asesores.map(a=>({ a, n: filasAs.filter(r=>r.asesor_id===a.id).length })).sort((x,y)=>y.n-x.n || x.a.nombre.localeCompare(y.a.nombre));

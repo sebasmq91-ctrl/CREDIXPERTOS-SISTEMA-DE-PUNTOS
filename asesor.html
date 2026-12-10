@@ -82,6 +82,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 
   <!-- ALERTA: clientes que la analista ya radicó -->
   <div id="alertaRadicados"></div>
+  <div id="alertaEspera"></div>
 
   <!-- CLIENTES LISTOS PARA CONSULTA -->
   <div id="produccionRaiz"></div>
@@ -204,7 +205,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 <script src="movil.js"></script>
 <script src="config.js?v=20261117"></script>
 <script src="ruleta.js?v=20261206d"></script>
-<script src="produccion.js?v=20261210a"></script>
+<script src="produccion.js?v=20261210b"></script>
 <script src="bienvenida.js?v=20261206c"></script>
 <script src="biblioteca.js?v=20261206e"></script>
 <script>
@@ -330,6 +331,23 @@ function estimarPuntos(entidadId, origen, monto){
 // ---------- Alerta: clientes que la analista ya radicó y que falta terminar de registrar ----------
 let PEND_RAD = [];
 function normNombre(t){ return String(t||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,''); }
+// Clientes que la analista dejó en espera por algo del cliente o del asesor: el asesor debe conseguirlo
+async function cargarAlertaEspera(){
+  const caja = document.getElementById('alertaEspera'); if(!caja) return;
+  const { data, error } = await supabase.from('produccion_diaria').select('*').eq('asesor_id', PERFIL.id)
+    .eq('resultado','en_consulta').eq('gestion','en_espera').in('espera_tipo',['cliente','asesor']).order('espera_desde');
+  if(error || !(data||[]).length){ caja.innerHTML = ''; return; }
+  let nombresAn = {}; try{ (ANALISTAS||[]).forEach(a=>{ nombresAn[a.id] = a.nombre; }); }catch(e){}
+  const hace = iso => { const d = Math.floor((Date.now() - new Date(iso)) / 86400000); return d <= 0 ? 'hoy' : (d === 1 ? 'hace 1 día' : 'hace ' + d + ' días'); };
+  caja.innerHTML = `<div class="card" style="border:2px solid #7C5CC4;background:#F7F3FE">
+    <h2 style="color:#5B3FA0">Tienes ${data.length} cliente(s) detenido(s) esperando información</h2>
+    <p class="sub" style="color:#4A3580"><b>Qué te toca:</b> la analista no puede avanzar hasta tener lo que falta. Consíguelo con el cliente y envíaselo a la analista. Cuando ella lo retome, esta alerta desaparece sola.</p>
+    ${data.map(r=>`<div style="padding:10px 0;border-top:1px solid #E3D8F7">
+      <b>${pdEsc(r.cliente||'Sin nombre')}</b> <span class="sub">· ${pdEsc(r.cedula||'sin cédula')}${r.analista_id && nombresAn[r.analista_id] ? ' · analista '+pdEsc(nombresAn[r.analista_id]) : ''} · en espera ${hace(r.espera_desde||r.created_at)}</span>
+      <div style="font-size:12.5px;margin-top:4px;background:#fff;border-left:3px solid #7C5CC4;padding:5px 9px;border-radius:6px"><b style="font-size:10.5px;text-transform:uppercase;color:#5B3FA0">Falta</b> ${pdEsc(r.espera_motivo||'')}${r.espera_nota ? ' · ' + pdEsc(r.espera_nota) : ''}${r.espera_fecha ? ' · para el ' + pdEsc(pdDia(r.espera_fecha)) : ''}</div>
+    </div>`).join('')}
+  </div>`;
+}
 async function cargarAlertaRadicados(){
   const caja = document.getElementById('alertaRadicados'); if(!caja) return;
   const desde = new Date(); desde.setDate(desde.getDate()-45);
@@ -375,6 +393,7 @@ async function renderTodo(){
   RADICADOS_ACTUALES = radicados || [];
   renderRadicados(radicados || []);
   await cargarAlertaRadicados();
+  await cargarAlertaEspera();
   if(typeof bienvenidaAsesorRender==='function' && BVA.el) bienvenidaAsesorRender();
 
   await renderMes();
