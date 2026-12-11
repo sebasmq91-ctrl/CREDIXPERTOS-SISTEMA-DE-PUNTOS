@@ -317,7 +317,7 @@ function pdSlaFilaHTML(r, ahora, nombreAsesor, editable){
     ? `<div class="sla-nota" style="border-left-color:#7C5CC4;background:#F5F1FC"><b style="color:#5B3FA0">En espera · ${pdEsc((PD_ESPERA[r.espera_tipo]||{}).t||'')}</b>${pdEsc(r.espera_motivo||'')}${r.espera_entidad_id && PD.entNom[r.espera_entidad_id] ? ' · ' + pdEsc(PD.entNom[r.espera_entidad_id]) : ''}${r.espera_nota ? ' · ' + pdEsc(r.espera_nota) : ''}${T.esperaActual ? ' · lleva ' + pdDuracion(T.esperaActual.h) : ''}${r.espera_fecha ? ' · respuesta esperada ' + pdEsc(pdDia(r.espera_fecha)) : ''}</div>`
     : '';
   return `<div class="sla-fila ${i.espera ? 'espera' : (i.venc && r.resultado==='en_consulta' ? 'vencido' : (i.rez ? 'rezagado' : ''))}">
-    <div><div class="n">${pdEsc(r.cliente||'Sin nombre')}</div><div class="s">${pdEsc(r.codigo_crm)}${r.cedula?' · '+pdEsc(r.cedula):''}</div></div>
+    <div><div class="n">${pdEsc(r.cliente||'Sin nombre')}</div><div class="s">${pdCodigoHTML(r)}${r.cedula?' · '+pdEsc(r.cedula):''}</div></div>
     <div class="s">Asesor: ${pdEsc(nombreAsesor(r.asesor_id))}<br>Enviado ${pdEsc(pdDia(r.fecha))}</div>
     <div><span class="sla-pill ${est[0]}">${est[1]}</span></div>
     <div>${marca}<div class="s" style="margin-top:3px">${tiempo}</div><div class="sla-barra"><i style="width:${i.pct}%;background:${i.espera ? '#7C5CC4' : color}"></i></div></div>
@@ -439,7 +439,7 @@ function pdRender(){
       <div class="grid3">
         <div><label>Asesor</label><select id="pdAsesor" ${auto?'disabled':''} onchange="pdCambiaAsesor()">${PD.asesores.map(a=>`<option value="${a.id}">${pdEsc(a.nombre)}</option>`).join('')}${PD.directos.length?`<optgroup label="Clientes directos (no cuentan a ningún asesor)">${PD.directos.map(a=>`<option value="${a.id}">${pdEsc(a.nombre)} (directo)</option>`).join('')}</optgroup>`:''}</select></div>
         <div><label>Analista que lo gestiona</label><select id="pdAnalista">${optsAnalista(PD.opts.analistaDefault || (ases0 && ases0.analista_id) || '')}</select></div>
-        <div><label>Código del CRM</label><input type="text" id="pdCodigo" placeholder="Ej: OPP-08123"></div>
+        <div><label>Código del CRM${pdEsAuto() ? '' : ' (opcional si es externo)'}</label><input type="text" id="pdCodigo" placeholder="${pdEsAuto() ? 'Ej: OPP-08123' : 'Ej: OPP-08123 · vacío si aún no está en el CRM'}"></div>
         <div><label>Cédula (para detectar la radicación)</label><input type="text" id="pdCedula" inputmode="numeric" placeholder="Opcional, recomendada"></div>
         <div><label>Cliente (opcional)</label><input type="text" id="pdCliente" placeholder="Nombre"></div>
         <div><label>Canal de ingreso</label><select id="pdCanal">${Object.keys(PD_CANALES).map(k=>`<option value="${k}">${PD_CANALES[k]}</option>`).join('')}</select></div>
@@ -512,7 +512,8 @@ function pdRender(){
       const lista = a.id==='__directos' ? filasDir : PD.filas.filter(r=>r.asesor_id===a.id); if(!lista.length) return '';
       return `<div style="padding:8px 0;border-bottom:1px solid var(--border)"><b>${pdEsc(a.nombre)}</b> <span class="sub">(${lista.length})</span>` + lista.map(r=>`
         <div class="pd-fila" style="padding-left:12px">
-          <div><b>${pdEsc(r.codigo_crm)}</b> · ${pdEsc(r.cliente||'Sin nombre')}${r.cedula?` <span class="sub">· ${pdEsc(r.cedula)}</span>`:''}
+          <div><b>${pdCodigoHTML(r)}</b> · ${pdEsc(r.cliente||'Sin nombre')}${r.cedula?` <span class="sub">· ${pdEsc(r.cedula)}</span>`:''}
+            ${(!r.codigo_crm && !ro) ? `<input class="pd-mot" style="width:150px;margin-left:6px" type="text" placeholder="Poner código CRM" onchange="pdPonerCodigo('${r.id}', this.value)">` : ''}
             <span class="pd-tag" style="margin-left:6px">${pdEsc(PD_CANALES[r.canal]||r.canal)}</span>
             <span class="sub" style="margin-left:6px">Analista: ${pdEsc(pdNombreAnalista(r.analista_id))}</span></div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
@@ -613,19 +614,31 @@ async function pdAgregar(){
   const cliente = document.getElementById('pdCliente').value.trim() || null;
   const canal = document.getElementById('pdCanal').value;
   const analista_id = document.getElementById('pdAnalista').value || null;
-  if(!asesor_id || !codigo){ pdMsg('pdMsg','Elige el asesor y escribe el código del CRM.', false); return; }
+  if(!asesor_id){ pdMsg('pdMsg','Elige el asesor.', false); return; }
+  // El asesor siempre escribe el código. El admin o coordinador puede enviar sin código un cliente externo
+  // que aún no está en el CRM; en ese caso la cédula y el nombre son obligatorios para poder seguirlo.
+  if(!codigo && pdEsAuto()){ pdMsg('pdMsg','Escribe el código del CRM.', false); return; }
+  if(!codigo && (!cedula || !cliente)){ pdMsg('pdMsg','Sin código del CRM, escribe la cédula y el nombre del cliente para poder seguirlo.', false); return; }
   if(!PD.asesores.some(a=>a.id===asesor_id) && !analista_id){ pdMsg('pdMsg','Para un cliente directo, elige la analista que lo va a gestionar.', false); return; }
   const dia = pdEsAuto() ? pdHoy() : (PD.vista==='dia' ? PD.fecha : pdHoy());
   if(pdEsAuto() && PD.fecha !== pdHoy() && PD.vista==='dia'){ pdMsg('pdMsg','Solo puedes registrar clientes en el día de hoy.', false); return; }
   const { error } = await supabase.from('produccion_diaria').insert({
-    fecha: dia, asesor_id, codigo_crm: codigo, cedula, cliente, canal, analista_id, registrado_por: PD.perfilId });
+    fecha: dia, asesor_id, codigo_crm: codigo || null, cedula, cliente, canal, analista_id, registrado_por: PD.perfilId });
   if(error){
-    pdMsg('pdMsg', error.code==='23505' ? 'Ese código ya está registrado.' : 'No se pudo guardar: '+error.message, false);
+    pdMsg('pdMsg', error.code==='23505' ? 'Ese código ya está registrado.' : (error.code==='23502' ? 'Para enviar sin código del CRM falta ejecutar el SQL 39.' : 'No se pudo guardar: '+error.message), false);
     return;
   }
   if(pdEsAuto()) PD.fecha = pdHoy();
   await pdCargar(); pdRender();
-  pdMsg('pdMsg', 'Registrado.', true);
+  pdMsg('pdMsg', codigo ? 'Registrado.' : 'Registrado sin código del CRM. Pónselo cuando el cliente sea viable.', true);
+}
+function pdCodigoHTML(r){ return r.codigo_crm ? pdEsc(r.codigo_crm||'Sin código CRM') : '<span style="color:#8A6D23">Sin código CRM</span>'; }
+async function pdPonerCodigo(id, v){
+  const c = (v||'').trim().toUpperCase(); if(!c) return;
+  const { error } = await supabase.from('produccion_diaria').update({ codigo_crm:c }).eq('id', id);
+  if(error){ alert(error.code==='23505' ? 'Ese código ya está registrado en otro cliente.' : 'No se pudo guardar: '+error.message); return; }
+  const r = PD.filas.find(x=>x.id===id); if(r) r.codigo_crm = c;
+  pdRender();
 }
 async function pdActualiza(id, campos){
   const { error } = await supabase.from('produccion_diaria').update(campos).eq('id', id);
@@ -699,7 +712,7 @@ function paRender(){
     || '<tr><td colspan="5" style="text-align:center;color:var(--muted)">Ningún asesor te ha enviado clientes en este período.</td></tr>';
   const lista = PA.filas.slice().sort((a,b)=> (a.resultado==='en_consulta'?0:1)-(b.resultado==='en_consulta'?0:1)).map(r=>`
     <div class="pd-fila">
-      <div><b>${pdEsc(r.codigo_crm)}</b> · ${pdEsc(r.cliente||'Sin nombre')}${r.cedula?` <span class="sub">· ${pdEsc(r.cedula)}</span>`:''}
+      <div><b>${pdCodigoHTML(r)}</b> · ${pdEsc(r.cliente||'Sin nombre')}${r.cedula?` <span class="sub">· ${pdEsc(r.cedula)}</span>`:''}
         <span class="sub" style="margin-left:6px">Asesor: ${pdEsc(PA.nombres[r.asesor_id]||'—')} · ${pdEsc(PD_CANALES[r.canal]||r.canal)} · ${pdEsc(pdDia(r.fecha))}</span></div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         ${pdSelEstadoHTML(r, 'paMot_' + r.id)}
@@ -885,7 +898,7 @@ function pdInformeHTML(){
   const canales = `<h3>Por canal de ingreso</h3><table><thead><tr><th>Canal</th><th>Enviados</th><th>Radicados</th><th>Perdidos</th><th>% radicados</th></tr></thead><tbody>${cn.map(x=>`<tr><td>${pdEsc(x.n)}</td><td>${x.c.n}</td><td>${x.c.rad}</td><td>${x.c.per}</td><td>${pdPct(x.c.rad,x.c.n)}</td></tr>`).join('')||'<tr><td colspan="5">Sin registros.</td></tr>'}</tbody></table>`;
 
   const det = PD.filas.slice().sort((a,b)=> a.fecha.localeCompare(b.fecha) || (a.created_at||'').localeCompare(b.created_at||''));
-  const detalle = `<h3>Detalle de clientes (${det.length})</h3><table><thead><tr><th>Fecha</th><th>Código</th><th>Cliente</th><th>Asesor</th>${auto?'':'<th>Analista</th>'}<th>Canal</th><th>Resultado</th><th>Motivo</th></tr></thead><tbody>${det.map(r=>`<tr><td>${pdEsc(pdDia(r.fecha))}</td><td>${pdEsc(r.codigo_crm)}</td><td>${pdEsc(r.cliente||'—')}</td><td>${pdEsc(nomOrigen(r.asesor_id))}</td>${auto?'':`<td>${pdEsc(pdNombreAnalista(r.analista_id))}</td>`}<td>${pdEsc(PD_CANALES[r.canal]||r.canal)}</td><td>${pdEsc(PD_RESULTADOS[r.resultado])}</td><td>${pdEsc(r.motivo||'')}</td></tr>`).join('')||'<tr><td colspan="8">Sin clientes en este período.</td></tr>'}</tbody></table>`;
+  const detalle = `<h3>Detalle de clientes (${det.length})</h3><table><thead><tr><th>Fecha</th><th>Código</th><th>Cliente</th><th>Asesor</th>${auto?'':'<th>Analista</th>'}<th>Canal</th><th>Resultado</th><th>Motivo</th></tr></thead><tbody>${det.map(r=>`<tr><td>${pdEsc(pdDia(r.fecha))}</td><td>${pdEsc(r.codigo_crm||'Sin código CRM')}</td><td>${pdEsc(r.cliente||'—')}</td><td>${pdEsc(nomOrigen(r.asesor_id))}</td>${auto?'':`<td>${pdEsc(pdNombreAnalista(r.analista_id))}</td>`}<td>${pdEsc(PD_CANALES[r.canal]||r.canal)}</td><td>${pdEsc(PD_RESULTADOS[r.resultado])}</td><td>${pdEsc(r.motivo||'')}</td></tr>`).join('')||'<tr><td colspan="8">Sin clientes en este período.</td></tr>'}</tbody></table>`;
 
   const ext = PD.ext || [];
   const extBloque = auto ? '' : `<h3>Créditos radicados en el período (${ext.length})</h3>

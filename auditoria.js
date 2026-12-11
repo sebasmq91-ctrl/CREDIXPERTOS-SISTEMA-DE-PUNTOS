@@ -133,7 +133,7 @@ function audRender(){
     const ech = (AUD.entidades||[]).map(e=>`<span class="aud-chip ${rev.has(e.id)?'ok':'no'}">${pdEsc(e.nombre)}</span>`).join('');
     const sel = a && a.veredicto==='se_pudo' ? `<select id="audEnt_${r.id}" class="pd-sel" style="width:auto;margin-top:8px"><option value="">¿En qué entidad sí pasaba?</option>${(AUD.entidades||[]).map(e=>`<option value="${e.id}" ${a.entidad_viable===e.id?'selected':''}>${pdEsc(e.nombre)}</option>`).join('')}</select>` : '';
     return `<div class="aud-card ${a?'hecha':''}" id="audC_${r.id}">
-      <div class="top"><div><div class="n">${pdEsc(r.cliente||'Sin nombre')} <span class="s">· ${pdEsc(r.cedula||'sin cédula')} · código ${pdEsc(r.codigo_crm)}</span></div>
+      <div class="top"><div><div class="n">${pdEsc(r.cliente||'Sin nombre')} <span class="s">· ${pdEsc(r.cedula||'sin cédula')} · código ${pdEsc(r.codigo_crm||'Sin código CRM')}</span></div>
         <div class="s">Asesor ${pdEsc(AU.asesores[r.asesor_id]||'—')} &rarr; analista ${pdEsc(r.analista_id?(AU.analistas[r.analista_id]||'—'):'sin analista')} · ${pdEsc(pdDia(r.fecha))}</div></div>
         <div>${a ? `<span class="aud-chip ${a.veredicto==='correcto'?'ok':(a.veredicto==='se_pudo'?'nv':'cl')}">${{correcto:'Correcto',se_pudo:'Se pudo radicar',otra:'Con observación'}[a.veredicto]}</span>` : '<span class="aud-chip cl">Por auditar</span>'}</div></div>
       <div class="aud-lbl">Causales que marcó la analista</div>${cch}
