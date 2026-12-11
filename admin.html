@@ -2187,12 +2187,16 @@ function descargarLiquidacionCSV(){
     L.push(''); L.push(q(s.titulo)); L.push(s.cols.map(c=>q(c[0])).join(';'));
     s.filas.forEach(f=>L.push(s.cols.map(c=>val(c,f)).join(';')));
   });
+  L.push(''); L.push(q('Declaración para efectos tributarios')); LIQ_NOTA_TRIBUTARIA.forEach(t=>L.push(q(t)));
   const blob = new Blob(['﻿' + L.join('\r\n')], { type:'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'liquidacion_' + LIQ.nombre.replace(/[^A-Za-z0-9]+/g,'_') + '_' + LIQ.mes + '.csv';
   document.body.appendChild(a); a.click(); a.remove();
 }
+const LIQ_NOTA_TRIBUTARIA = ['Manifiesto bajo la gravedad de juramento que los ingresos cobrados en el presente documento corresponden a rentas de trabajo por concepto de comisiones, derivadas de la prestación de servicios personales desarrollados de manera independiente. Asimismo, certifico que no tomaré costos ni deducciones asociados a estos ingresos en mi declaración del impuesto sobre la renta.', 'En consecuencia, solicito que la retención en la fuente a título de renta se determine aplicando la tabla progresiva del artículo 383 del Estatuto Tributario, conforme a lo establecido en su parágrafo 2.'];
+const LIQ_NOTA_TRIBUTARIA_HTML = '<div style="margin-top:22px;border:1px solid #E2D9CF;border-radius:8px;padding:12px 16px;font-size:11.5px;line-height:1.5;text-align:justify"><div style="font-size:10.5px;font-weight:700;letter-spacing:1px;margin-bottom:6px">DECLARACIÓN PARA EFECTOS TRIBUTARIOS</div>' + LIQ_NOTA_TRIBUTARIA.map(t=>'<p style="margin:0 0 6px">' + t + '</p>').join('') + '</div>' +
+  '<div style="display:flex;gap:40px;margin-top:50px;font-size:12px"><div style="flex:1;text-align:center;border-top:1px solid #16293A;padding-top:6px">' + 'Firma de quien cobra' + '</div><div style="flex:1;text-align:center;border-top:1px solid #16293A;padding-top:6px">Sebastián Molina Quintero<br><span style="color:#6B7A89">Gerente comercial</span></div></div>';
 function imprimirLiquidacion(){
   if(!LIQ.persona){ alert('Escoge una persona.'); return; }
   const w = window.open('', '_blank');
@@ -2204,7 +2208,7 @@ function imprimirLiquidacion(){
     '<img src="logo-credixpertos.png" alt="Credixpertos">' +
     '<h1>Liquidación: ' + escLiq(LIQ.nombre) + '</h1><h2>' + LIQ_TIPOS[LIQ.tipo] + ' · ' + nombreMesLiq(LIQ.mes) + ' · créditos desembolsados en el mes</h2>' +
     liqResumenHTML() + LIQ.notas.map(n=>'<div class="nota">' + escLiq(n) + '</div>').join('') + liqCuerpoHTML() +
-    '<div class="tot">Total a liquidar: ' + fmtMoney(LIQ.total) + '</div>' +
+    '<div class="tot">Total a liquidar: ' + fmtMoney(LIQ.total) + '</div>' + LIQ_NOTA_TRIBUTARIA_HTML +
     '</body></html>');
   w.document.close();
   w.focus();
