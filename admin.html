@@ -2106,8 +2106,7 @@ async function generarLiquidacion(){
     LIQ.resumen.push(['Mercado natural propio', totalP]);
     LIQ.total = totalO + totalP;
     LIQ.resumen.push(['Total a liquidar', LIQ.total]);
-    LIQ.notas.push('La ruleta de incentivos y los aceleradores se liquidan aparte.');
-
+    
   } else {
     // Asesores: call center, contratado o free
     const fechaRef = ultimoDiaDelMes(mes);
@@ -2131,6 +2130,15 @@ async function generarLiquidacion(){
       if(filas.some(f=>!f.valor)) LIQ.notas.push('Los créditos con valor $0 son de la empresa y quedan bloqueados hasta cumplir el piso de su categoría.');
     }
     if(tipo==='free') LIQ.notas.push('Asesor free: puntos por valor del punto desde el primer millón, sin garantizado.');
+  }
+  // Aceleradores del mes (bonos puntuales que el admin otorga): suman al total, igual que en el panel de la persona
+  const { data: acel } = await supabase.from('aceleradores').select('*').eq('perfil_id', persona).eq('mes', mes);
+  if((acel||[]).length){
+    const iTot = LIQ.resumen.findIndex(r=>r[0]==='Total a liquidar');
+    const lineas = acel.map(x=>[(x.tipo && x.tipo!=='acelerador' ? (x.tipo==='ruleta' ? 'Ruleta de incentivos' : x.tipo.charAt(0).toUpperCase()+x.tipo.slice(1)) : 'Acelerador') + (x.motivo ? ' - ' + x.motivo : ''), +x.monto||0]);
+    LIQ.resumen.splice(iTot, 0, ...lineas);
+    LIQ.total += lineas.reduce((s,l)=>s+l[1],0);
+    LIQ.resumen[LIQ.resumen.length-1] = ['Total a liquidar', LIQ.total];
   }
   renderLiquidacion();
 }
