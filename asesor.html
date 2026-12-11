@@ -671,7 +671,7 @@ async function imprimirCC(){
       <td style="padding:5px 6px;border-bottom:1px solid #E2D9CF">${r.cedula_cliente||'—'}</td>
       <td style="padding:5px 6px;border-bottom:1px solid #E2D9CF">${fmtMoney(parseMonto(r.monto))}</td>
       <td style="padding:5px 6px;border-bottom:1px solid #E2D9CF">${fmtNum(r.puntos_calculados)}</td>
-      <td style="padding:5px 6px;border-bottom:1px solid #E2D9CF">${fmtMoney((+r.puntos_calculados||0)*(cfgMes?cfgMes.valor_punto:0))}</td>
+      <td style="padding:5px 6px;border-bottom:1px solid #E2D9CF">${fmtMoney(comisionCreditoAsesor(r, ajusteCC, cfgMes?cfgMes.valor_punto:0))}</td>
     </tr>`).join('') || `<tr><td colspan="5" style="padding:8px;text-align:center;color:#6B7280">Sin desembolsos este mes.</td></tr>`;
   document.getElementById('printCC').classList.add('imprimir-activo');
   setTimeout(()=>window.print(), 60);
