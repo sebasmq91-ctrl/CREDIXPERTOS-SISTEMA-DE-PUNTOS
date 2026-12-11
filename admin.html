@@ -1968,9 +1968,11 @@ async function cargarAceleradores(){
     const { data: perfiles } = await supabase.from('perfiles').select('id,nombre,rol,tipo_asesor')
       .in('rol', ['asesor','analista']).eq('activo', true).order('nombre');
     const etiquetaRol = { asesor:'Asesor', analista:'Analista' };
-    // Los asesores contratados (planta) no tienen bonos ni aceleradores.
-    document.getElementById('accPerfil').innerHTML = (perfiles||[]).filter(p=>!(hoyISO() >= NUEVO_ESQUEMA_DESDE && p.rol==='asesor' && p.tipo_asesor==='planta'))
-      .map(p=>`<option value="${p.id}">${p.nombre} · ${etiquetaRol[p.rol]}</option>`).join('');
+    // Los asesores contratados (planta) normalmente no tienen aceleradores, pero se dejan para excepciones
+    // (por ejemplo, pagar un crédito por puntos aunque no cumpla los pisos). Van al final y marcados.
+    const lista = (perfiles||[]).slice().sort((x,y)=> (x.tipo_asesor==='planta') - (y.tipo_asesor==='planta') || x.nombre.localeCompare(y.nombre));
+    document.getElementById('accPerfil').innerHTML = lista
+      .map(p=>`<option value="${p.id}">${p.nombre} · ${p.rol==='asesor' && p.tipo_asesor==='planta' ? 'Asesor contratado (solo excepciones)' : etiquetaRol[p.rol]}</option>`).join('');
     document.getElementById('accMes').value = mesActualISO();
     document.getElementById('accFecha').value = hoyISO();
     ACELERADORES_CARGADO = true;
