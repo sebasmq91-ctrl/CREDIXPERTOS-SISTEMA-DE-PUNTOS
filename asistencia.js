@@ -3,7 +3,14 @@
 // Lo usan admin.html y coordinador.html (misma lógica, un solo lugar).
 //   montarAsistencia(elemento, { puedeConfigurar: true|false, perfilId })
 //
-// Regla del garantizado (primer mes = el mes calendario en que ingresa):
+// Regla del garantizado (desde el 11 de diciembre de 2026):
+//   primer mes = un mes exacto desde la fecha de ingreso (ingresa el 23 de nov -> 23 nov a 22 dic).
+//   mitad 1 = los primeros 15 días desde el ingreso; mitad 2 = el resto del mes. $250.000 cada una,
+//   divididos entre los días del tramo; cada día hábil sin asistir resta su parte.
+//   Lo que se haya confirmado con la regla anterior cuenta como abono (primero a la mitad 1).
+//   Quien terminó su primer mes antes del 11 de diciembre se sigue mostrando con la regla anterior.
+//
+// Regla anterior (primer mes = el mes calendario en que ingresa):
 //   - Total $500.000, en dos mitades de $250.000:
 //       mitad 1 = del día 1 al 15 (se paga el 15)
 //       mitad 2 = del día 16 al último día del mes (se paga al final)
@@ -35,12 +42,16 @@ function asSumarUnMes(iso){
   if(r.getDate() !== dia) r.setDate(0); // 31-ene + 1 mes -> último día de febrero
   return asFechaISO(r);
 }
-// Primer mes del asesor: desde el ingreso hasta el último día de ese mes
-function ventanaPrimerMes(fechaIngreso){
+const AS_REGLA_DESDE = '2026-12-11';   // desde aquí, el primer mes es un mes exacto desde el ingreso
+function ventanaMesExacto(fechaIngreso){ return { inicio: fechaIngreso, fin: asSumarDias(asSumarUnMes(fechaIngreso), -1) }; }
+function ventanaMesCalendario(fechaIngreso){
   const d = asParse(fechaIngreso);
   const ultimo = new Date(d.getFullYear(), d.getMonth()+1, 0, 12, 0, 0);
   return { inicio: fechaIngreso, fin: asFechaISO(ultimo) };
 }
+function asReglaNueva(fechaIngreso){ return ventanaMesExacto(fechaIngreso).fin >= AS_REGLA_DESDE; }
+// Primer mes del asesor (según la regla que le aplica)
+function ventanaPrimerMes(fechaIngreso){ return asReglaNueva(fechaIngreso) ? ventanaMesExacto(fechaIngreso) : ventanaMesCalendario(fechaIngreso); }
 function esDiaHabil(iso, festivos){ return !asEsFinDeSemana(iso) && !festivos.has(iso); }
 function diasHabilesVentana(inicio, fin, festivos){
   const lista = [];
@@ -51,11 +62,15 @@ function diasHabilesVentana(inicio, fin, festivos){
 // Devuelve las dos mitades del primer mes, cada una con su cálculo.
 function calcGarantizado(fechaIngreso, marcas, festivos, monto, hoy){
   const v = ventanaPrimerMes(fechaIngreso);
-  const mes = fechaIngreso.slice(0,7);
-  const defs = [
-    { n:1, inicio: mes+'-01', fin: mes+'-15' },
-    { n:2, inicio: mes+'-16', fin: v.fin },
-  ];
+  const nueva = asReglaNueva(fechaIngreso);
+  let defs;
+  if(nueva){
+    const fin1 = asSumarDias(fechaIngreso, 14);
+    defs = [ { n:1, inicio: fechaIngreso, fin: fin1 }, { n:2, inicio: asSumarDias(fin1, 1), fin: v.fin } ];
+  } else {
+    const mes = fechaIngreso.slice(0,7);
+    defs = [ { n:1, inicio: mes+'-01', fin: mes+'-15' }, { n:2, inicio: mes+'-16', fin: v.fin } ];
+  }
   const mitad = monto / 2;
   const tramos = defs.map(d=>{
     const diasTramo = asDiffDias(d.inicio, d.fin) + 1;
@@ -76,7 +91,32 @@ function calcGarantizado(fechaIngreso, marcas, festivos, monto, hoy){
              ganado: diasTramo ? mitad * ganan / diasTramo : 0, maximo: diasTramo ? mitad * activos / diasTramo : 0,
              terminado: hoy > d.fin };
   }).filter(t=>t.activos>0);
-  return { inicio: v.inicio, fin: v.fin, tramos, ganado: tramos.reduce((x,t)=>x+t.ganado,0) };
+  return { inicio: v.inicio, fin: v.fin, nueva, tramos, ganado: tramos.reduce((x,t)=>x+t.ganado,0) };
+}
+const AS_MARCA_NUEVA = '[mes desde ingreso]';
+// Pagos confirmados de un asesor: los de la regla nueva por tramo, y los de la regla anterior como abono
+function asPagos(asesorId){
+  const lista = AS.garantizadosLista.filter(a=>a.perfil_id===asesorId);
+  const porTramo = {}; let abono = 0;
+  lista.forEach(a=>{ if(String(a.motivo||'').includes(AS_MARCA_NUEVA)) porTramo[a.tramo||1] = a; else abono += (+a.monto||0); });
+  return { porTramo, abono, lista };
+}
+// Estado de cada tramo: cuánto falta pagar descontando el abono de la regla anterior (primero a la mitad 1)
+function asEstadoTramos(a, c){
+  if(!c.nueva){
+    return c.tramos.map(t=>({ t, conf: AS.garantizados[a.id+'|'+t.n] || null, abono:0, pendiente:t.ganado }));
+  }
+  const P = asPagos(a.id);
+  let abono = P.abono;
+  return c.tramos.map(t=>{
+    const usa = Math.min(abono, t.maximo); abono -= usa;
+    return { t, conf: P.porTramo[t.n] || null, abono: usa, pendiente: Math.max(0, t.ganado - usa) };
+  });
+}
+function asCerrado(a){
+  const c = calcGarantizado(a.fecha_ingreso, AS.marcas[a.id]||{}, AS.festivos, AS.monto, asHoyLocal());
+  const es = asEstadoTramos(a, c);
+  return es.length && es.every(x=> x.conf || (x.t.terminado && x.abono >= x.t.maximo));
 }
 
 /* ---------- Estilos propios ---------- */
@@ -97,7 +137,7 @@ function calcGarantizado(fechaIngreso, marcas, festivos, monto, hoy){
 })();
 
 /* ---------- Módulo ---------- */
-const AS = { el:null, opts:{}, festivos:new Set(), festivosLista:[], monto:500000, asesores:[], marcas:{}, garantizados:{}, fecha:null, perfilId:null };
+const AS = { el:null, opts:{}, festivos:new Set(), festivosLista:[], monto:500000, asesores:[], marcas:{}, garantizados:{}, garantizadosLista:[], fecha:null, perfilId:null };
 function asEsc(t){ return String(t==null?'':t).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function asFmtFecha(iso){
   const d = asParse(iso);
@@ -127,6 +167,7 @@ async function asCargar(){
   AS.marcas = {};
   (rMa.data||[]).forEach(r=>{ (AS.marcas[r.asesor_id] = AS.marcas[r.asesor_id] || {})[r.fecha] = r.presente; });
   AS.garantizados = {};
+  AS.garantizadosLista = rGa.data || [];
   (rGa.data||[]).forEach(a=>{ AS.garantizados[a.perfil_id + '|' + (a.tramo||1)] = a; });
 }
 
@@ -145,7 +186,7 @@ function asRender(){
   const filasDia = delDia.map(a=>{
     const v = ventanaPrimerMes(a.fecha_ingreso);
     const marca = (AS.marcas[a.id]||{})[f];
-    const confirmado = !!AS.garantizados[a.id+'|1'] && !!AS.garantizados[a.id+'|2'];
+    const confirmado = asCerrado(a);
     const dis = (!habil || confirmado) ? 'disabled' : '';
     return `<div class="as-fila">
       <div><b>${asEsc(a.nombre)}</b>
@@ -159,26 +200,28 @@ function asRender(){
   // Resumen de garantizado: una fila por asesor y por tramo
   const filasResumen = conIngreso.slice().sort((a,b)=> b.fecha_ingreso.localeCompare(a.fecha_ingreso)).map(a=>{
     const c = calcGarantizado(a.fecha_ingreso, AS.marcas[a.id]||{}, AS.festivos, AS.monto, hoy);
-    return c.tramos.map(t=>{
-      const conf = AS.garantizados[a.id+'|'+t.n];
+    return asEstadoTramos(a, c).map(({ t, conf, abono, pendiente })=>{
       let accion;
       if(conf){
         accion = `<span class="as-estado as-ok">Confirmado ${fmtMoney(conf.monto)}</span>`;
+      } else if(abono > 0 && abono >= t.maximo - 0.5){
+        accion = `<span class="as-estado as-ok">Pagado antes ${fmtMoney(abono)}</span>`;
       } else if(!t.terminado){
         accion = `<span class="as-estado as-gris">En curso</span>`;
       } else if(t.sinMarcar>0){
         accion = `<span class="as-estado as-pend">Faltan ${t.sinMarcar} día(s) por marcar</span>`;
-      } else if(Math.round(t.ganado)===0){
-        accion = `<span class="as-estado as-gris">Sin garantizado</span>`;
+      } else if(Math.round(pendiente)===0){
+        accion = `<span class="as-estado as-gris">${abono ? 'Cubierto con lo pagado antes' : 'Sin garantizado'}</span>`;
       } else {
-        accion = `<button class="btn btn-primary" style="padding:7px 14px;font-size:12px" onclick="asConfirmar('${a.id}', ${t.n})">Confirmar ${fmtMoney(t.ganado)}</button>`;
+        accion = `<button class="btn btn-primary" style="padding:7px 14px;font-size:12px" onclick="asConfirmar('${a.id}', ${t.n})">Confirmar ${fmtMoney(pendiente)}</button>`;
       }
+      const nombreTramo = c.nueva ? (t.n===1 ? 'Mitad 1 (primeros 15 días)' : 'Mitad 2 (resto del mes)') : (t.n===1 ? 'Mitad 1 (días 1 a 15)' : 'Mitad 2 (día 16 a fin de mes)');
       return `<tr>
         <td><b>${asEsc(a.nombre)}</b></td>
-        <td>${t.n===1?'Mitad 1 (días 1 a 15)':'Mitad 2 (día 16 a fin de mes)'}</td>
+        <td>${nombreTramo}</td>
         <td>${asFmtFecha(t.inicio)} a ${asFmtFecha(t.fin)}</td>
         <td>${t.activos} de ${t.diasTramo}</td><td>${t.presentes}</td><td>${t.ausentes}</td><td>${t.sinMarcar}</td><td>${t.pendientes}</td>
-        <td style="font-weight:700">${fmtMoney(t.ganado)} <span style="color:var(--muted);font-weight:500">máx. ${fmtMoney(t.maximo)}</span></td>
+        <td style="font-weight:700">${fmtMoney(t.ganado)} <span style="color:var(--muted);font-weight:500">máx. ${fmtMoney(t.maximo)}</span>${abono ? `<div style="font-size:11px;color:var(--muted);font-weight:500">Ya pagado (regla anterior): ${fmtMoney(abono)}</div>` : ''}</td>
         <td>${accion}</td></tr>`;
     }).join('');
   }).join('') || `<tr><td colspan="10" style="text-align:center;color:var(--muted)">Ningún asesor tiene fecha de ingreso todavía. Se pone en la pestaña Usuarios.</td></tr>`;
@@ -222,7 +265,7 @@ function asRender(){
     ${avisoSinIngreso}
     <div class="card" style="margin-top:18px">
       <h2>Garantizado del primer mes</h2>
-      <p class="sub">Garantizado completo: ${fmtMoney(AS.monto)} en el primer mes, pagado en dos mitades de ${fmtMoney(AS.monto/2)} (la primera el día 15, la segunda al terminar el mes). Cada mitad se divide entre los días de su tramo y el asesor gana la parte de cada día desde su ingreso; cada día hábil sin asistir resta la suya. Al terminar el tramo y tener todos sus días marcados, se confirma y queda como acelerador del mes en que termina.</p>
+      <p class="sub">Garantizado completo: ${fmtMoney(AS.monto)} por un mes exacto desde la fecha de ingreso (si entra el 23 de noviembre, va hasta el 22 de diciembre). Se paga en dos mitades de ${fmtMoney(AS.monto/2)}: la mitad 1 son los primeros 15 días y la mitad 2 el resto del mes. Cada día hábil sin asistir resta su parte. Al terminar la mitad y tener todos sus días marcados, se confirma y queda como acelerador del mes en que termina. Lo que ya se había pagado con la regla anterior se descuenta, primero de la mitad 1.</p>
       <div style="overflow-x:auto"><table>
         <thead><tr><th>Asesor</th><th>Tramo</th><th>Fechas</th><th>Días desde ingreso</th><th>Hábiles presente</th><th>Ausente</th><th>Sin marcar</th><th>Por venir</th><th>Garantizado</th><th></th></tr></thead>
         <tbody>${filasResumen}</tbody></table></div>
@@ -253,7 +296,7 @@ async function asMarcar(asesorId, presente){
 async function asTodosPresentes(){
   const fecha = AS.fecha;
   const filas = AS.asesores.filter(a=>{
-    if(!a.fecha_ingreso || AS.garantizados[a.id]) return false;
+    if(!a.fecha_ingreso || asCerrado(a)) return false;
     const v = ventanaPrimerMes(a.fecha_ingreso);
     return fecha >= v.inicio && fecha <= v.fin && (AS.marcas[a.id]||{})[fecha] === undefined;
   }).map(a=>({ asesor_id:a.id, fecha, presente:true, marcado_por:AS.perfilId, actualizado_en:new Date().toISOString() }));
@@ -267,13 +310,14 @@ async function asTodosPresentes(){
 async function asConfirmar(asesorId, n){
   const a = AS.asesores.find(x=>x.id===asesorId); if(!a) return;
   const c = calcGarantizado(a.fecha_ingreso, AS.marcas[a.id]||{}, AS.festivos, AS.monto, asHoyLocal());
-  const t = c.tramos.find(x=>x.n===n); if(!t) return;
-  const monto = Math.round(t.ganado);
+  const e = asEstadoTramos(a, c).find(x=>x.t.n===n); if(!e || e.conf) return;
+  const t = e.t, monto = Math.round(e.pendiente);
   if(!t.terminado || t.sinMarcar>0 || monto<=0) return;
-  if(!confirm(`Confirmar garantizado de ${a.nombre} (mitad ${n}): ${fmtMoney(monto)} (${t.activos-t.ausentes} de ${t.diasTramo} partes). Se suma como acelerador de ${t.fin.slice(0,7)}.`)) return;
+  const desc = e.abono ? ` (ganado ${fmtMoney(Math.round(t.ganado))} menos ${fmtMoney(Math.round(e.abono))} ya pagado)` : '';
+  if(!confirm(`Confirmar garantizado de ${a.nombre} (mitad ${n}): ${fmtMoney(monto)}${desc}. Se suma como acelerador de ${t.fin.slice(0,7)}.`)) return;
   const { error } = await supabase.from('aceleradores').insert({
     perfil_id: asesorId, monto, mes: t.fin.slice(0,7), tipo: 'garantizado', tramo: n, fecha: asHoyLocal(),
-    motivo: `Garantizado primer mes, mitad ${n} (${t.activos-t.ausentes} de ${t.diasTramo} partes)`,
+    motivo: `Garantizado primer mes, mitad ${n} (${t.activos-t.ausentes} de ${t.diasTramo} partes)` + (e.abono ? `, descontando ${fmtMoney(Math.round(e.abono))} ya pagado` : '') + (c.nueva ? ' ' + AS_MARCA_NUEVA : ''),
   });
   if(error){ alert('No se pudo confirmar: '+error.message); return; }
   await asCargar(); asRender();
