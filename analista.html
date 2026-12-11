@@ -80,10 +80,10 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   <div id="produccionRaiz"></div>
 
   <div class="card">
-    <h2>Clientes que me asignaron los asesores</h2>
-    <p class="sub">Créditos que los asesores te marcaron como su analista (o de los asesores que tienes asignados y no eligieron a nadie más). Cuentan como operación tuya cuando se desembolsan. Los radicados son los que están en trámite; los desembolsados son los del mes elegido abajo.</p>
+    <h2>Créditos que gestiono</h2>
+    <p class="sub">Todos los créditos donde quedaste como analista que lo gestionó, vengan de un asesor, una oficina aliada o un crédito propio de la oficina, más los de los asesores que tienes asignados y no eligieron a nadie más. Cuentan como operación tuya cuando se desembolsan. Los radicados salen siempre mientras sigan en trámite, sin importar el mes en que se radicaron; los desembolsados son los del mes elegido abajo.</p>
     <table>
-      <thead><tr><th>Asesor</th><th>Cliente</th><th>Cédula</th><th>Entidad</th><th>Estado</th><th>Fecha</th><th></th></tr></thead>
+      <thead><tr><th>Titular</th><th>Cliente</th><th>Cédula</th><th>Entidad</th><th>Estado</th><th>Fecha</th><th></th></tr></thead>
       <tbody id="asignadosBody"></tbody>
     </table>
   </div>
@@ -332,17 +332,21 @@ async function cargarAsignados(){
     supabase.from('creditos').select(sel).eq('estado','radicado').order('created_at',{ascending:false}),
     supabase.from('creditos').select(sel).eq('estado','desembolsado').gte('fecha_desembolso', inicio).lt('fecha_desembolso', fin).order('fecha_desembolso',{ascending:false}),
   ]);
-  const mios = (rad.data||[]).concat(des.data||[]).filter(c=>c.titular_id!==PERFIL.id && c.perfiles?.rol==='asesor' && analistaDeCredito(c)===PERFIL.id);
+  // Misma regla del pago: cuenta todo crédito cuya analista sea ella (asesor, oficina aliada o propio de la oficina),
+  // menos su mercado natural, que va en su propia tabla.
+  const TIPO_TIT = { asesor:'Asesor', oficina_aliada:'Oficina aliada', admin:'Propio de la oficina', coordinador:'Propio de la oficina' };
+  const mios = (rad.data||[]).concat(des.data||[]).filter(c=>c.titular_id!==PERFIL.id && analistaDeCredito(c)===PERFIL.id)
+    .sort((a,b)=> (a.estado===b.estado ? 0 : (a.estado==='radicado' ? -1 : 1)) || String(b.fecha_radicado||'').localeCompare(String(a.fecha_radicado||'')));
   document.getElementById('asignadosBody').innerHTML = mios.map(r=>`
     <tr>
-      <td>${r.perfiles?.nombre || '—'}</td>
+      <td>${r.perfiles?.nombre || '—'}<div style="font-size:11.5px;color:var(--muted)">${TIPO_TIT[r.perfiles?.rol] || ''}</div></td>
       <td>${r.cliente||'—'}</td>
       <td>${r.cedula_cliente||'—'}</td>
       <td>${r.entidades?.nombre || '—'}</td>
       <td><span class="pill ${r.estado==='desembolsado'?'pill-des':'pill-rad'}">${r.estado==='desembolsado'?'Desembolsado':'Radicado'}</span></td>
-      <td>${r.estado==='desembolsado' ? (r.fecha_desembolso||'—') : (r.fecha_radicado||'—')}</td>
-      <td>${r.estado==='radicado' ? `<button class="btn btn-gold" style="padding:7px 12px;font-size:12px" onclick="marcarDesembolsadoRPC('${r.id}')">✓ Desembolsó</button>` : ''}</td>
-    </tr>`).join('') || `<tr><td colspan="7" style="text-align:center;color:var(--muted)">Todavía no tienes clientes asignados por asesores.</td></tr>`;
+      <td>${r.estado==='desembolsado' ? (r.fecha_desembolso||'—') : ('Radicó ' + (r.fecha_radicado||'—'))}</td>
+      <td>${r.estado==='radicado' ? `<button class="btn btn-gold" style="padding:7px 12px;font-size:12px" onclick="marcarDesembolsadoRPC('${r.id}')">Desembolsó</button>` : ''}</td>
+    </tr>`).join('') || `<tr><td colspan="7" style="text-align:center;color:var(--muted)">Todavía no tienes créditos gestionados.</td></tr>`;
 }
 
 // Todo lo que depende del mes elegido en el selector: sus desembolsos
@@ -460,7 +464,7 @@ async function cargarEquipo(){
       <td>${r.entidades?.nombre || '—'}</td>
       <td><span class="pill ${r.estado==='desembolsado'?'pill-des':'pill-rad'}">${r.estado==='desembolsado'?'Desembolsado':'Radicado'}</span></td>
       <td>${r.estado==='desembolsado' ? (r.fecha_desembolso||'—') : (r.fecha_radicado||'—')}</td>
-      <td>${r.estado==='radicado' ? `<button class="btn btn-gold" style="padding:7px 12px;font-size:12px" onclick="marcarDesembolsadoRPC('${r.id}')">✓ Desembolsó</button>` : ''}</td>
+      <td>${r.estado==='radicado' ? `<button class="btn btn-gold" style="padding:7px 12px;font-size:12px" onclick="marcarDesembolsadoRPC('${r.id}')">Desembolsó</button>` : ''}</td>
     </tr>`).join('') || `<tr><td colspan="7" style="text-align:center;color:var(--muted)">Sin movimientos este mes todavía.</td></tr>`;
 }
 
