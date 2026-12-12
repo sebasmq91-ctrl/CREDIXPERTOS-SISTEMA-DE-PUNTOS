@@ -479,3 +479,43 @@ async function calcularComisionEquipoAnalistaLegacy(asesorIds, analistaId, mesIS
   const comisionTotal = resultado.BANCO.comisionTotal + resultado.FINANCIERA.comisionTotal;
   return { comisionTotal, detalle: resultado };
 }
+
+// =====================================================================
+// PAGO DE UNA PERSONA EN UN MES — un solo cálculo con las mismas reglas
+// que usan el portal del asesor y el de la analista. Lo usa el admin para
+// verificar que la liquidación, el cierre y lo que la persona ve coincidan.
+// Devuelve las partes y el total:
+//   porCreditos      comisión por sus créditos desembolsados (asesor: comisión variable;
+//                    oficina aliada: su %; analista: su mercado natural)
+//   garantizadoNivel garantizado por nivel de puntos (call center)
+//   equipo           analista: pago por operaciones / equipo
+//   asistencia       garantizado del primer mes confirmado (aceleradores tipo garantizado)
+//   bonos            aceleradores y demás bonos manuales del mes
+// =====================================================================
+async function calcularPagoPersona(perfil, mes){
+  const ini = mes + '-01', fin = primerDiaMesSiguiente(mes);
+  const sel = '*, entidades:entidad_id(nombre, tipo, entidad_paga, pago_planta_natural, pago_planta_empresa)';
+  const [rC, rA] = await Promise.all([
+    supabase.from('creditos').select(sel).eq('titular_id', perfil.id).eq('estado','desembolsado').gte('fecha_desembolso', ini).lt('fecha_desembolso', fin),
+    supabase.from('aceleradores').select('*').eq('perfil_id', perfil.id).eq('mes', mes),
+  ]);
+  const cred = rC.data || [], acel = rA.data || [];
+  const r = { porCreditos:0, garantizadoNivel:0, equipo:0, asistencia:0, bonos:0, creditos:cred.length };
+  acel.forEach(a=>{ if(a.tipo==='garantizado') r.asistencia += (+a.monto||0); else r.bonos += (+a.monto||0); });
+  if(perfil.rol==='asesor'){
+    const cfg = await configVigente(ultimoDiaDelMes(mes));
+    const aj = evaluarAjusteAsesor(perfil.tipo_asesor, mes, cred);
+    const pts = cred.reduce((s,c)=>s+(+c.puntos_calculados||0),0);
+    const b = cfg ? calcBonoAsesor(pts, cfg, aj) : { comisionVariable:0, garantizado:0 };
+    r.porCreditos = b.comisionVariable || 0; r.garantizadoNivel = b.garantizado || 0;
+  } else if(perfil.rol==='oficina_aliada'){
+    r.porCreditos = cred.reduce((s,c)=>s+(+c.puntos_calculados||0),0);
+  } else if(perfil.rol==='analista'){
+    r.porCreditos = cred.filter(analistaPropioCuenta).reduce((s,c)=>s+(+c.puntos_calculados||0),0);
+    const { data: suyos } = await supabase.from('perfiles').select('id').eq('rol','asesor').eq('analista_id', perfil.id);
+    const eq = await calcularComisionEquipoAnalista((suyos||[]).map(a=>a.id), perfil.id, mes);
+    r.equipo = eq.comisionTotal || 0;
+  }
+  r.total = r.porCreditos + r.garantizadoNivel + r.equipo + r.asistencia + r.bonos;
+  return r;
+}
