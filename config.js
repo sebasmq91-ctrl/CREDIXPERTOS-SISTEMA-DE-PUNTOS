@@ -172,6 +172,13 @@ function factorPuntosTitular(rol, tipoAsesor, fechaISO){
   if(rol==='asesor' && tipoAsesor==='planta') return 0.5;
   return 1;
 }
+// Compra de cartera de Sudameris en dos tramos (SQL 43): para metas y operaciones, el crédito
+// completo cuenta con el tramo de la cartera; el excedente no vuelve a contar.
+function montoParaMetas(c){
+  if(c.tramo==='excedente') return 0;
+  if(c.tramo==='cartera' && c.monto_grupo) return parseMonto(c.monto_grupo);
+  return parseMonto(c.monto);
+}
 function reglaPlanta(mesISO){ return Object.assign({}, PLANTA_REGLA, pisosPlanta(mesISO)); }
 const esAnteriorAlEsquemaNuevo = c => (c.fecha_desembolso || '9999-12-31') < NUEVO_ESQUEMA_DESDE;
 
@@ -191,7 +198,7 @@ function evaluarAjusteAsesorLegacy(tipo, mesISO, desembolsosDelMes){
   let bancoM = 0, finM = 0, baseCausada = 0, pagoPlanta = 0, sinTarifa = 0;
   (desembolsosDelMes||[]).forEach(c=>{
     const e = c.entidades || {};
-    const m = millonesExactos(c.monto);
+    const m = millonesExactos(montoParaMetas(c));
     if(e.tipo==='BANCO') bancoM += m; else if(e.tipo==='FINANCIERA') finM += m;
     baseCausada += m * (+e.entidad_paga || 0);
     const tarifa = tarifaPlanta(c);
@@ -227,7 +234,7 @@ function evaluarAjusteAsesorNuevo(tipo, mesISO, desembolsosDelMes){
   let bancoM = 0, finM = 0;
   (desembolsosDelMes||[]).forEach(c=>{
     const t = (c.entidades || {}).tipo;
-    const m = millonesExactos(c.monto);
+    const m = millonesExactos(montoParaMetas(c));
     if(t==='BANCO') bancoM += m; else if(t==='FINANCIERA') finM += m;
   });
   const cumpleBanco = bancoM >= R.colchonBancoMillones;
@@ -335,7 +342,7 @@ async function calcularPagoAnalistasOperacion(analistaId, mesISO, desdeFecha){
   const inicio = desdeFecha && desdeFecha > mesISO + '-01' ? desdeFecha : mesISO + '-01';
   const fin = primerDiaMesSiguiente(mesISO);
   const { data } = await supabase.from('creditos')
-    .select('id, monto, estado, entidad_id, titular_id, analista_gestion_id, fecha_desembolso, entidades:entidad_id(tipo), perfiles:titular_id(rol, analista_id)')
+    .select('id, monto, monto_grupo, tramo, estado, entidad_id, titular_id, analista_gestion_id, fecha_desembolso, entidades:entidad_id(tipo), perfiles:titular_id(rol, analista_id)')
     .eq('estado', 'desembolsado')
     .gte('fecha_desembolso', inicio).lt('fecha_desembolso', fin)
     .order('fecha_desembolso', { ascending:true });
@@ -344,6 +351,7 @@ async function calcularPagoAnalistasOperacion(analistaId, mesISO, desdeFecha){
     const a = analistaDeCredito(c);
     if(!a) return;
     if(c.perfiles?.rol==='analista' && c.titular_id===a) return;   // su mercado natural se paga por puntos, no por operación
+    if(c.tramo==='excedente') return;   // compra de cartera: la operación ya contó con el tramo de la cartera
     (porAnalista[a] = porAnalista[a] || []).push(c);
   });
   const ids = analistaId ? [analistaId] : Object.keys(porAnalista);
@@ -359,7 +367,7 @@ async function calcularPagoAnalistasOperacion(analistaId, mesISO, desdeFecha){
     lista.forEach(c=>{
       const t = c.entidades?.tipo;
       if(!detalle[t]) return;
-      detalle[t].acumuladoMillones += millonesExactos(c.monto);
+      detalle[t].acumuladoMillones += millonesExactos(montoParaMetas(c));
       detalle[t].porCredito.push({ credito:c, excedente:0, comisionCredito: n ? pago/n : 0 });
       detalle[t].comisionTotal += n ? pago/n : 0;
     });

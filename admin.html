@@ -466,7 +466,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
           <div><label>Monto del excedente</label><input type="text" inputmode="decimal" id="cmMontoExc" onblur="reformatearInputDinero(this);cmCCSuma()"></div>
           <div><label>Fecha desembolso excedente</label><input type="date" id="cmFDesExc"></div>
         </div>
-        <div class="sub" style="margin-top:8px">Deja la fecha vacía mientras esa parte no se haya desembolsado. La comisión de cada parte cuenta en el mes en que se desembolsó, en proporción a su monto. El monto total del crédito es la suma de las dos partes.</div>
+        <div class="sub" style="margin-top:8px">Deja la fecha vacía mientras esa parte no se haya desembolsado. El ingreso de Credixpertos cuenta en el mes de cada parte. La comisión de quien lo trabajó se paga completa, por el monto total, en el mes en que se desembolsa la cartera; el remanente ya no paga comisión. El monto total del crédito es la suma de las dos partes.</div>
       </div>
     </div>
     <div class="sub" id="cmAviso" style="margin-top:12px"></div>
@@ -510,7 +510,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   </div>
 </div>
 
-<script src="config.js?v=20261212c"></script>
+<script src="config.js?v=20261212d"></script>
 <script src="asistencia.js?v=20261211a"></script>
 <script src="produccion.js?v=20261211a"></script>
 <script src="auditoria.js?v=20261211a"></script>
@@ -1277,7 +1277,8 @@ function comisionProyectadaCredito(c, tarifasOrigenMapa, cfg, valorPunto){
   }
   // Todavía radicado: no hay puntos_calculados (se congela solo al
   // desembolsar) — se estima con las reglas vigentes hoy.
-  const millones = millonesExactos(c.monto);
+  if(c.tramo === 'excedente') return 0;   // compra de cartera: la comisión completa va con el tramo de la cartera
+  const millones = millonesExactos(montoParaMetas(c));
   const entidadPaga = +c.entidades?.entidad_paga || 0;
   if(rol === 'asesor' || rol === 'coordinador'){
     const pts = (tarifasOrigenMapa[c.entidad_id] || {})[c.origen] || 0;
