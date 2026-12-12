@@ -226,6 +226,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
         <label for="selVistaPago" style="font-weight:600">Ver pago a asesores:</label>
         <select id="selVistaPago" onchange="cambiarVistaPago()" style="width:auto">
           <option value="std">Asesores free y call center (por puntos)</option>
+          <option value="mitad">Asesores contratados y coordinador (mitad de los puntos)</option>
         </select>
         <span id="notaVistaPago" class="sub" style="margin:0"></span>
       </div>
@@ -386,7 +387,8 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
           <option value="call_center">Asesor call center</option>
           <option value="planta">Asesor contratado</option>
           <option value="free">Asesor free</option>
-          <option value="analista">Analista</option></select></div>
+          <option value="analista">Analista</option>
+          <option value="coordinador">Coordinador</option></select></div>
         <div><label>Persona</label><select id="liqPersona" onchange="generarLiquidacion()"></select></div>
         <div><label>Mes</label><input type="month" id="liqMes" onchange="generarLiquidacion()"></div>
         <div class="row-actions" style="margin-top:0">
@@ -508,7 +510,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   </div>
 </div>
 
-<script src="config.js?v=20261212a"></script>
+<script src="config.js?v=20261212c"></script>
 <script src="asistencia.js?v=20261211a"></script>
 <script src="produccion.js?v=20261211a"></script>
 <script src="auditoria.js?v=20261211a"></script>
@@ -853,10 +855,12 @@ async function cargarRentabilidad(desembolsos, cfg){
   const filasPorAsesor = {}, tipoPorAsesor = {};
   let costoAnalistaPropios = 0;
   let costoOficinaAliada = 0;
+  let costoCoordinadorRent = 0;
   desembolsos.forEach(c=>{
     const rol = c.perfiles?.rol;
     if(rol==='analista'){ if(analistaPropioCuenta(c)) costoAnalistaPropios += (+c.puntos_calculados||0); return; }
     if(rol==='oficina_aliada'){ costoOficinaAliada += (+c.puntos_calculados||0); return; }
+    if(rol==='coordinador'){ costoCoordinadorRent += (+c.puntos_calculados||0) * (cfg ? cfg.valor_punto : 0); return; }
     if(rol==='asesor'){
       const id = c.titular_id;
       puntosPorAsesor[id] = (puntosPorAsesor[id]||0) + (+c.puntos_calculados||0);
@@ -872,7 +876,7 @@ async function cargarRentabilidad(desembolsos, cfg){
     });
   }
   const { comisionTotal: costoAnalistaEquipo } = await calcularComisionEquipoAnalista(null); // null = todos los asesores
-  const costoTotal = costoAsesores + costoAnalistaPropios + costoAnalistaEquipo + costoOficinaAliada;
+  const costoTotal = costoAsesores + costoAnalistaPropios + costoAnalistaEquipo + costoOficinaAliada + costoCoordinadorRent;
   const margenGlobal = ingresoTotal - costoTotal;
   const margenPct = ingresoTotal>0 ? Math.round(margenGlobal/ingresoTotal*100) : null;
 
@@ -887,7 +891,17 @@ function cambiarVistaPago(){
   document.getElementById('pEntidades').classList.toggle('vista-planta', v==='planta');
   document.getElementById('notaVistaPago').textContent = v==='planta'
     ? 'Lo que Credixpertos paga por cada millón desembolsado a un asesor de planta que cumple los dos colchones: una tarifa si el cliente es natural (suyo) y otra si es de la empresa (campañas y leads de Credixpertos). Es editable.'
-    : '';
+    : (v==='mitad' ? 'Desde el 1 de diciembre de 2026: el asesor contratado y el coordinador ganan la mitad de los puntos de esta tabla (por ejemplo, 8 puntos del free = 4 puntos). No se edita aparte: si cambias los puntos del free, cambia también la mitad. El contratado sigue con sus pisos; el coordinador va desde el primer millón.' : '');
+  document.querySelectorAll('#pEntidades .pts-mitad').forEach(el=>el.remove());
+  if(v==='mitad'){
+    document.querySelectorAll('#entidadesBody input[type=number], #entidadesBody input[inputmode=decimal]').forEach(inp=>{
+      const td = inp.closest('td'); const th = td && td.closest('table').querySelectorAll('thead th')[td.cellIndex];
+      if(!th || !/PTS\.|Pts\./i.test(th.textContent) || /analista/i.test(th.textContent)) return;
+      const n = parseFloat(String(inp.value).replace(',','.'));
+      if(isNaN(n)) return;
+      td.insertAdjacentHTML('beforeend', `<div class="pts-mitad" style="font-size:11.5px;color:#5B3FA0;font-weight:700;margin-top:3px">Mitad: ${String(n/2).replace('.',',')}</div>`);
+    });
+  }
 }
 async function addEntidad(){
   const { data, error } = await supabase.from('entidades')
@@ -1176,7 +1190,7 @@ async function borrarCreditoAdmin(id){
 function comisionEnPesos(r, rol, valorPunto){
   const crudo = +r.puntos_calculados || 0;
   // Desde noviembre 2026 la analista se paga por operación (no por crédito propio).
-  return rol==='asesor' ? crudo * (valorPunto||0) : crudo;
+  return (rol==='asesor' || rol==='coordinador') ? crudo * (valorPunto||0) : crudo;
 }
 function agruparPorEntidad(filas, rol, valorPunto){
   const grupos = {};
@@ -1265,9 +1279,10 @@ function comisionProyectadaCredito(c, tarifasOrigenMapa, cfg, valorPunto){
   // desembolsar) — se estima con las reglas vigentes hoy.
   const millones = millonesExactos(c.monto);
   const entidadPaga = +c.entidades?.entidad_paga || 0;
-  if(rol === 'asesor'){
+  if(rol === 'asesor' || rol === 'coordinador'){
     const pts = (tarifasOrigenMapa[c.entidad_id] || {})[c.origen] || 0;
-    return millones * pts * (valorPunto || 0);
+    // contratado y coordinador: mitad de los puntos desde diciembre de 2026 (coordinador antes: 0)
+    return millones * pts * (valorPunto || 0) * factorPuntosTitular(rol, c.perfiles?.tipo_asesor, hoyISO());
   }
   if(rol === 'analista'){
     // Desde el 17 de noviembre: su mercado natural paga millones x pts analista de la entidad x valor del punto
@@ -1278,7 +1293,7 @@ function comisionProyectadaCredito(c, tarifasOrigenMapa, cfg, valorPunto){
     const pct = (COMISION_PERSONAL[c.titular_id] !== undefined) ? COMISION_PERSONAL[c.titular_id] : (cfg?.porcentaje_oficina_aliada || 0);
     return millones * entidadPaga * (pct / 100);
   }
-  return 0; // admin (producción propia) u otros: sin comisión
+  return 0; // admin (producción propia): sin comisión
 }
 
 // Comisión que le queda a Credixpertos (empresa): mismo universo de
@@ -1289,7 +1304,7 @@ function comisionProyectadaCredito(c, tarifasOrigenMapa, cfg, valorPunto){
 async function calcularComisionEmpresaMes(){
   const inicioMes = mesActualISO() + '-01';
   const { data } = await supabase.from('creditos')
-    .select('*, perfiles:titular_id(nombre, rol), entidades:entidad_id(nombre, entidad_paga, pago_planta_natural, pago_planta_empresa)')
+    .select('*, perfiles:titular_id(nombre, rol, tipo_asesor), entidades:entidad_id(nombre, entidad_paga, pago_planta_natural, pago_planta_empresa)')
     .or(`estado.eq.radicado,fecha_desembolso.gte.${inicioMes}`);
   const tarifasOrigenMapa = await cargarPuntosEntidadOrigen();
   window.TARIFA_ANALISTA_MAPA = await cargarTarifaAnalistaEquipo();
@@ -1335,7 +1350,7 @@ function consRango(k){
 
 async function cargarConsolidado(){
   let q = supabase.from('creditos')
-    .select('*, perfiles:titular_id(nombre, rol), entidades:entidad_id(nombre, entidad_paga, pago_planta_natural, pago_planta_empresa), gestion:analista_gestion_id(nombre)');
+    .select('*, perfiles:titular_id(nombre, rol, tipo_asesor), entidades:entidad_id(nombre, entidad_paga, pago_planta_natural, pago_planta_empresa), gestion:analista_gestion_id(nombre)');
   if(CONS_MODO === 'vivo'){
     const inicioMes = mesActualISO() + '-01';
     q = q.or(`estado.eq.radicado,fecha_desembolso.gte.${inicioMes}`).order('created_at', { ascending:false });
@@ -1624,6 +1639,7 @@ async function calcularCierreMes(mesISO){
   const filasPorAsesorMes = {}, tipoPorAsesorMes = {};
   let costoAnalistaPropios = 0;
   let costoOficinaAliada = 0;
+  let costoCoordinador = 0;
   const pesosPropiosPorId = {}; // analista (propios) y oficina aliada: ya vienen en pesos
   desembolsos.forEach(c=>{
     const rol = c.perfiles?.rol;
@@ -1633,6 +1649,7 @@ async function calcularCierreMes(mesISO){
     montoPorPersona[id] = (montoPorPersona[id]||0) + parseMonto(c.monto);
     if(rol==='analista'){ if(analistaPropioCuenta(c)){ costoAnalistaPropios += (+c.puntos_calculados||0); pesosPropiosPorId[id] = (pesosPropiosPorId[id]||0) + (+c.puntos_calculados||0); } return; }
     if(rol==='oficina_aliada'){ costoOficinaAliada += (+c.puntos_calculados||0); pesosPropiosPorId[id] = (pesosPropiosPorId[id]||0) + (+c.puntos_calculados||0); return; }
+    if(rol==='coordinador'){ const v = (+c.puntos_calculados||0) * (cfg ? cfg.valor_punto : 0); costoCoordinador += v; pesosPropiosPorId[id] = (pesosPropiosPorId[id]||0) + v; return; }
     if(rol==='asesor'){
       puntosPorAsesor[id] = (puntosPorAsesor[id]||0) + (+c.puntos_calculados||0);
       (filasPorAsesorMes[id] = filasPorAsesorMes[id] || []).push(c);
@@ -1689,7 +1706,7 @@ async function calcularCierreMes(mesISO){
   }));
   const costoAceleradores = aceleradores.reduce((s,a)=>s+a.monto, 0);
 
-  const costoTotal = costoAsesores + costoAnalistaPropios + costoAnalistaEquipoTotal + costoOficinaAliada + costoAceleradores;
+  const costoTotal = costoAsesores + costoAnalistaPropios + costoAnalistaEquipoTotal + costoOficinaAliada + costoCoordinador + costoAceleradores;
   const margen = ingresoTotal - costoTotal;
 
   // Detalle CLIENTE POR CLIENTE (no agrupado por persona) — para cada
@@ -1709,6 +1726,7 @@ async function calcularCierreMes(mesISO){
     let comisionTitular = 0;
     if(rol==='asesor') comisionTitular = comisionCreditoAsesor(c, ajustePorAsesor[c.titular_id], valorPunto);
     else if(rol==='oficina_aliada' || (rol==='analista' && analistaPropioCuenta(c))) comisionTitular = (+c.puntos_calculados||0);
+    else if(rol==='coordinador') comisionTitular = (+c.puntos_calculados||0) * (valorPunto||0);
     // admin (producción propia): 0 — ya cubierto por el default.
     return {
       cliente: c.cliente || '—',
@@ -1733,7 +1751,7 @@ async function calcularCierreMes(mesISO){
     x.garantizadoNivel = bonoDetallePorAsesor[id].garantizado;
   });
   Object.keys(pesosPropiosPorId).forEach(id=>{
-    const x = persona(id, nombrePorId[id], rolPorId[id]==='oficina_aliada' ? 'Oficina aliada' : 'Analista');
+    const x = persona(id, nombrePorId[id], rolPorId[id]==='oficina_aliada' ? 'Oficina aliada' : (rolPorId[id]==='coordinador' ? 'Coordinador' : 'Analista'));
     x.porCreditos = pesosPropiosPorId[id];
   });
   Object.keys(comisionEquipoPorAnalista).forEach(id=>{
@@ -1750,7 +1768,7 @@ async function calcularCierreMes(mesISO){
 
   // ---- Comisiones que faltan: radicado al cierre del mes y aún sin desembolsar en esa fecha ----
   const { data: pendData } = await supabase.from('creditos')
-    .select('*, perfiles:titular_id(nombre, rol), entidades:entidad_id(nombre, entidad_paga)')
+    .select('*, perfiles:titular_id(nombre, rol, tipo_asesor), entidades:entidad_id(nombre, entidad_paga)')
     .lt('fecha_radicado', fin)
     .or(`estado.eq.radicado,fecha_desembolso.gte.${fin}`);
   const tarifasOrigenMapa = await cargarPuntosEntidadOrigen();
@@ -2036,7 +2054,7 @@ function nombreMesLiq(mesISO){
   const n = new Date(y, m-1, 1).toLocaleDateString('es-CO', { month:'long', year:'numeric' });
   return n.charAt(0).toUpperCase() + n.slice(1);
 }
-const LIQ_TIPOS = { oficina_aliada:'Oficina aliada / freelance', call_center:'Asesor call center', planta:'Asesor contratado', free:'Asesor free', analista:'Analista' };
+const LIQ_TIPOS = { oficina_aliada:'Oficina aliada / freelance', call_center:'Asesor call center', planta:'Asesor contratado', free:'Asesor free', analista:'Analista', coordinador:'Coordinador' };
 async function abrirLiquidacion(){
   if(!LIQ_CARGADO){
     const { data } = await supabase.from('perfiles').select('id,nombre,rol,tipo_asesor,analista_id,activo').order('nombre');
@@ -2052,6 +2070,7 @@ function liqLlenarPersonas(){
   const tipo = document.getElementById('liqTipo').value;
   const lista = LIQ_PERFILES.filter(p=> tipo==='oficina_aliada' ? p.rol==='oficina_aliada'
     : tipo==='analista' ? p.rol==='analista'
+    : tipo==='coordinador' ? p.rol==='coordinador'
     : (p.rol==='asesor' && (p.tipo_asesor||'free')===tipo));
   lista.sort((x,y)=> (y.activo!==false) - (x.activo!==false) || x.nombre.localeCompare(y.nombre));
   document.getElementById('liqPersona').innerHTML = lista.map(o=>`<option value="${o.id}">${escLiq(o.nombre)}${o.activo===false?' (inactivo)':''}</option>`).join('') || '<option value="">Nadie con este tipo</option>';
@@ -2120,6 +2139,19 @@ async function generarLiquidacion(){
     LIQ.total = totalO + totalP;
     LIQ.resumen.push(['Total a liquidar', LIQ.total]);
     
+  } else if(tipo==='coordinador'){
+    // Coordinador: desde diciembre de 2026, mitad de los puntos del free, desde el primer millón y sin pisos
+    const cfg = await configVigente(ultimoDiaDelMes(mes));
+    const vp = cfg ? cfg.valor_punto : 0;
+    const data = await desembolsadosDe(supabase.from('creditos').select(sel).eq('titular_id', persona));
+    const filas = data.map(c=>Object.assign(base(c), { puntos: Math.round((+c.puntos_calculados||0)*100)/100, valor: (+c.puntos_calculados||0) * vp }));
+    const totalPts = data.reduce((s,c)=>s+(+c.puntos_calculados||0),0);
+    LIQ.secciones.push({ titulo:'Créditos desembolsados', cols:[['Cliente','cliente'],['Cédula','cedula'],['Entidad','entidad'],['Origen','origen'],['Monto','monto','$'],['Fecha desembolso','fecha'],['Puntos','puntos','n'],['Valor','valor','$'],['Pago','__pago','pago']], filas, sumar:['monto','puntos','valor'] });
+    LIQ.resumen.push(['Puntos del mes', Math.round(totalPts*100)/100, 'n']);
+    LIQ.resumen.push(['Valor del punto', vp]);
+    LIQ.total = totalPts * vp;
+    LIQ.resumen.push(['Total a liquidar', LIQ.total]);
+    LIQ.notas.push(mes >= '2026-12' ? 'Coordinador: la mitad de los puntos del asesor free, desde el primer millón y sin pisos.' : 'Antes de diciembre de 2026 los créditos del coordinador no comisionaban.');
   } else {
     // Asesores: call center, contratado o free
     const fechaRef = ultimoDiaDelMes(mes);
@@ -2138,11 +2170,12 @@ async function generarLiquidacion(){
     LIQ.total = b.bono;
     LIQ.resumen.push(['Total a liquidar', LIQ.total]);
     if(tipo==='planta' && aj.aplica){
-      LIQ.notas.push('Pisos del mes: bancos ' + (Math.round((aj.bancoM||0)*10)/10) + ' de ' + PLANTA_REGLA.colchonBancoMillones + ' millones (' + (aj.cumpleBanco?'cumple':'no cumple') + '), financieras ' + (Math.round((aj.finM||0)*10)/10) + ' de ' + PLANTA_REGLA.colchonFinancieraMillones + ' millones (' + (aj.cumpleFin?'cumple':'no cumple') + ').');
+      LIQ.notas.push('Pisos del mes: bancos ' + (Math.round((aj.bancoM||0)*10)/10) + ' de ' + (aj.pisoBancoM || PLANTA_REGLA.colchonBancoMillones) + ' millones (' + (aj.cumpleBanco?'cumple':'no cumple') + '), financieras ' + (Math.round((aj.finM||0)*10)/10) + ' de ' + (aj.pisoFinM || PLANTA_REGLA.colchonFinancieraMillones) + ' millones (' + (aj.cumpleFin?'cumple':'no cumple') + ').');
       if(aj.texto) LIQ.notas.push(aj.texto.replace(/^Cumples/,'Cumple').replace(/se te paga/g,'se le paga').replace(/tu mercado natural/g,'su mercado natural').replace(/tus créditos/g,'sus créditos').replace(/Aún no llegas/,'Aún no llega') + '.');
       if(filas.some(f=>!f.valor)) LIQ.notas.push('Los créditos con valor $0 son de la empresa y quedan bloqueados hasta cumplir el piso de su categoría.');
     }
     if(tipo==='free') LIQ.notas.push('Asesor free: puntos por valor del punto desde el primer millón, sin garantizado.');
+    if(tipo==='planta' && mes >= '2026-12') LIQ.notas.push('Asesor contratado: desde diciembre de 2026 sus puntos valen la mitad de los del asesor free.');
   }
   // Aceleradores del mes (bonos puntuales que el admin otorga): suman al total, igual que en el panel de la persona
   const { data: acel } = await supabase.from('aceleradores').select('*').eq('perfil_id', persona).eq('mes', mes);
@@ -2338,7 +2371,7 @@ async function verificarPagosMes(){
   const guardado = {}; ((rG.data && rG.data.detalle && rG.data.detalle.personas) || []).forEach(p=>{ guardado[p.id] = p; });
   const pagado = {}; (rP.data||[]).forEach(p=>{ pagado[p.perfil_id] = (pagado[p.perfil_id]||0) + (+p.monto||0); });
   const ids = new Set([...Object.keys(vivo), ...Object.keys(guardado), ...Object.keys(pagado)]);
-  LIQ_PERFILES.filter(p=>p.activo!==false && ['asesor','analista','oficina_aliada'].includes(p.rol)).forEach(p=>ids.add(p.id));
+  LIQ_PERFILES.filter(p=>p.activo!==false && ['asesor','analista','oficina_aliada','coordinador'].includes(p.rol)).forEach(p=>ids.add(p.id));
   const filas = [];
   for(const id of ids){
     const perfil = LIQ_PERFILES.find(p=>p.id===id); if(!perfil) continue;
@@ -2356,7 +2389,7 @@ async function verificarPagosMes(){
     const grave = causas.some(c=>!c.startsWith('Pago parcial'));
     filas.push({ perfil, portal, v, g, pg, causas, grave });
   }
-  const tipoDe = p=> p.rol==='asesor' ? (TIPOS_ASESOR[p.tipo_asesor] || 'Asesor') : (p.rol==='analista' ? 'Analista' : 'Oficina aliada');
+  const tipoDe = p=> p.rol==='asesor' ? (TIPOS_ASESOR[p.tipo_asesor] || 'Asesor') : (p.rol==='analista' ? 'Analista' : (p.rol==='coordinador' ? 'Coordinador' : 'Oficina aliada'));
   const tipoLiq = p=> p.rol==='asesor' ? (p.tipo_asesor||'free') : p.rol;
   filas.sort((a,b)=> (b.grave - a.grave) || tipoDe(a.perfil).localeCompare(tipoDe(b.perfil)) || a.perfil.nombre.localeCompare(b.perfil.nombre));
   const malas = filas.filter(f=>f.grave).length;

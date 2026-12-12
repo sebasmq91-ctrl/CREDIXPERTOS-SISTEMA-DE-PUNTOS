@@ -136,7 +136,9 @@ function calcBonoAsesor(totalPuntos, cfg, ajuste){
        * su mercado natural se paga desde el primer millón;
        * los créditos de la empresa (campaña manual / campaña IA) se pagan
          cuando cumple el piso de su categoría en el mes, medido en créditos
-         desembolsados: $100 millones en financieras y $250 millones en bancos
+         desembolsados: $100 millones en financieras y en bancos $250 millones
+         en noviembre de 2026 y $100 millones desde diciembre de 2026 (PLANTA_PISOS)
+       * desde diciembre de 2026 sus puntos valen la mitad de los del free
          (cada piso destraba solo su categoría);
        * no tiene garantizado ni bonos.
    Los meses anteriores a desdeMes no cambian (liquidaciones ya hechas).
@@ -148,6 +150,29 @@ const TIPOS_ASESOR = { free:'Asesor free', planta:'Asesor contratado', call_cent
 // pisos y rangos del mes se cuentan de nuevo desde ese día.
 const NUEVO_ESQUEMA_DESDE = '2026-11-17';
 const PLANTA_REGLA = { desdeMes:'2026-11', colchonBancoMillones:250, colchonFinancieraMillones:100, pctSoloFinanciera:0, pctSoloBanco:0 };
+// Pisos (metas) del asesor contratado por mes. Cada fila rige desde su mes en adelante.
+// Diciembre 2026: el piso de bancos baja de 250 a 100 millones; financieras sigue en 100.
+const PLANTA_PISOS = [
+  { desde:'2026-11', banco:250, financiera:100 },
+  { desde:'2026-12', banco:100, financiera:100 },
+];
+function pisosPlanta(mesISO){
+  let r = PLANTA_PISOS[0];
+  PLANTA_PISOS.forEach(p=>{ if((mesISO||'') >= p.desde) r = p; });
+  return { colchonBancoMillones: r.banco, colchonFinancieraMillones: r.financiera };
+}
+// Desde el 1 de diciembre de 2026 el asesor contratado y el coordinador ganan la MITAD de los
+// puntos del asesor free (misma tabla por entidad y origen x 0,5). Ya viene aplicado en
+// puntos_calculados (SQL 42); esto se usa para proyectar los radicados y en pantalla.
+const PUNTOS_MITAD_DESDE = '2026-12-01';
+function factorPuntosTitular(rol, tipoAsesor, fechaISO){
+  const f = fechaISO || new Date().toISOString().slice(0,10);
+  if(f < PUNTOS_MITAD_DESDE) return rol==='coordinador' ? 0 : 1;
+  if(rol==='coordinador') return 0.5;
+  if(rol==='asesor' && tipoAsesor==='planta') return 0.5;
+  return 1;
+}
+function reglaPlanta(mesISO){ return Object.assign({}, PLANTA_REGLA, pisosPlanta(mesISO)); }
 const esAnteriorAlEsquemaNuevo = c => (c.fecha_desembolso || '9999-12-31') < NUEVO_ESQUEMA_DESDE;
 
 // ---- Regla ANTERIOR del asesor de planta (créditos anteriores al 17 de noviembre) ----
@@ -158,7 +183,7 @@ function tarifaPlanta(c){
   return c.origen==='mercado_natural' ? e.pago_planta_natural : e.pago_planta_empresa;
 }
 function evaluarAjusteAsesorLegacy(tipo, mesISO, desembolsosDelMes){
-  const R = PLANTA_REGLA;
+  const R = reglaPlanta(mesISO);
   tipo = tipo || 'free';
   const vigente = (mesISO||'') >= R.desdeMes;
   const base = { tipo, aplica:false, caso:'completo', factor:1, texto:'', sinGarantizado: vigente && tipo!=='call_center' };
@@ -194,7 +219,7 @@ function plantaPagable(c, cumpleBanco, cumpleFin){
 // desembolsosDelMes: créditos desembolsados del asesor en ese mes, cada
 // uno con monto, origen, puntos_calculados y entidades {tipo, ...}.
 function evaluarAjusteAsesorNuevo(tipo, mesISO, desembolsosDelMes){
-  const R = PLANTA_REGLA;
+  const R = reglaPlanta(mesISO);
   tipo = tipo || 'free';
   const vigente = (mesISO||'') >= R.desdeMes;
   const base = { tipo, aplica:false, caso:'completo', factor:1, texto:'', sinGarantizado: vigente && tipo!=='call_center' };
@@ -213,6 +238,7 @@ function evaluarAjusteAsesorNuevo(tipo, mesISO, desembolsosDelMes){
     if(plantaPagable(c, cumpleBanco, cumpleFin)) puntosPagables += pts; else puntosBloqueados += pts;
   });
   const r = Object.assign(base, { aplica:true, bancoM, finM, cumpleBanco, cumpleFin, puntosPagables, puntosBloqueados,
+    pisoBancoM: R.colchonBancoMillones, pisoFinM: R.colchonFinancieraMillones,
     faltaBancoM: Math.max(0, R.colchonBancoMillones-bancoM), faltaFinM: Math.max(0, R.colchonFinancieraMillones-finM) });
   if(cumpleBanco && cumpleFin){ r.caso='completo'; r.texto='Cumples los dos pisos: se te pagan todos tus créditos del mes'; }
   else if(cumpleFin){ r.caso='solo_financiera'; r.texto='Cumples el piso de financieras: se te pagan las financieras y tu mercado natural. Los bancos de la empresa se pagan al llegar al piso de bancos'; }
@@ -510,6 +536,9 @@ async function calcularPagoPersona(perfil, mes){
     r.porCreditos = b.comisionVariable || 0; r.garantizadoNivel = b.garantizado || 0;
   } else if(perfil.rol==='oficina_aliada'){
     r.porCreditos = cred.reduce((s,c)=>s+(+c.puntos_calculados||0),0);
+  } else if(perfil.rol==='coordinador'){
+    const cfg = await configVigente(ultimoDiaDelMes(mes));
+    r.porCreditos = cred.reduce((s,c)=>s+(+c.puntos_calculados||0),0) * (cfg ? cfg.valor_punto : 0);
   } else if(perfil.rol==='analista'){
     r.porCreditos = cred.filter(analistaPropioCuenta).reduce((s,c)=>s+(+c.puntos_calculados||0),0);
     const { data: suyos } = await supabase.from('perfiles').select('id').eq('rol','asesor').eq('analista_id', perfil.id);
