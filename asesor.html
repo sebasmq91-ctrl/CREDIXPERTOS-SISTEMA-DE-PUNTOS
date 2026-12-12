@@ -37,6 +37,8 @@ input,select{font-family:'Manrope',sans-serif;font-size:13.5px;padding:9px 10px;
 .progress-marca{position:absolute;top:0;bottom:0;width:2px;background:rgba(0,0,0,0.28);}
 .progress-marcas-lbl{position:relative;height:30px;margin-top:6px;}
 .progress-marcas-lbl span{position:absolute;transform:translateX(-50%);font-size:10.5px;color:var(--muted);font-weight:600;white-space:nowrap;text-align:center;}
+.progress-marcas-lbl span:last-child{transform:translateX(-100%);text-align:right;}
+@media (max-width:700px){ .progress-marcas-lbl{height:40px;} .progress-marcas-lbl span{white-space:normal;max-width:84px;line-height:1.25;} .progress-marcas-lbl span:last-child{max-width:120px;} }
 .del-x{background:none;border:none;color:#991B1B;cursor:pointer;font-size:15px;}
 .row-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;}
 .payout{background:linear-gradient(120deg,var(--brand) 0%,var(--brand) 55%,var(--brand2) 100%);border-radius:20px;padding:24px 28px;color:white;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;}
@@ -680,5 +682,6 @@ async function imprimirCC(){
 
 iniciar();
 </script>
+<style>@media (max-width:700px){ .card select{width:100%;max-width:100%} }</style>
 </body>
 </html>
