@@ -2149,7 +2149,7 @@ async function generarLiquidacion(){
     const totalPts = data.reduce((s,c)=>s+(+c.puntos_calculados||0),0);
     LIQ.secciones.push({ titulo:'Créditos desembolsados', cols:[['Cliente','cliente'],['Cédula','cedula'],['Entidad','entidad'],['Origen','origen'],['Monto','monto','$'],['Fecha desembolso','fecha'],['Puntos','puntos','n'],['Valor','valor','$'],['Pago','__pago','pago']], filas, sumar:['monto','puntos','valor'] });
     LIQ.resumen.push(['Puntos del mes', Math.round(totalPts*100)/100, 'n']);
-    LIQ.resumen.push(['Valor del punto', vp]);
+    LIQ.resumen.push(['Valor del punto', vp, null, 'interno']);
     LIQ.total = totalPts * vp;
     LIQ.resumen.push(['Total a liquidar', LIQ.total]);
     LIQ.notas.push(mes >= '2026-12' ? 'Coordinador: la mitad de los puntos del asesor free, desde el primer millón y sin pisos.' : 'Antes de diciembre de 2026 los créditos del coordinador no comisionaban.');
@@ -2165,7 +2165,7 @@ async function generarLiquidacion(){
     const b = cfg ? calcBonoAsesor(totalPts, cfg, aj) : { comisionVariable:0, garantizado:0, bono:0, nivelAlcanzado:0 };
     LIQ.secciones.push({ titulo:'Créditos desembolsados', cols:[['Cliente','cliente'],['Cédula','cedula'],['Entidad','entidad'],['Origen','origen'],['Monto','monto','$'],['Fecha desembolso','fecha'],['Puntos','puntos','n'],['Valor','valor','$'],['Pago','__pago','pago']], filas, sumar:['monto','puntos','valor'] });
     LIQ.resumen.push(['Puntos del mes', Math.round(totalPts*100)/100, 'n']);
-    LIQ.resumen.push(['Valor del punto', vp]);
+    LIQ.resumen.push(['Valor del punto', vp, null, 'interno']);
     LIQ.resumen.push(['Comisión variable', b.comisionVariable]);
     if(tipo==='call_center') LIQ.resumen.push(['Garantizado' + (b.nivelAlcanzado ? ' (nivel ' + b.nivelAlcanzado + ')' : ' (no alcanzó nivel)'), b.garantizado]);
     LIQ.total = b.bono;
@@ -2285,9 +2285,9 @@ function liqTablaHTML(sec, pdf){
   return '<table><thead><tr>' + sec.cols.map(c=>'<th>'+c[0]+'</th>').join('') + '</tr></thead><tbody>' +
     (sec.filas.length ? sec.filas.map(fila).join('') + pie : '<tr><td colspan="'+sec.cols.length+'" style="text-align:center;color:var(--muted)">Sin créditos en este mes.</td></tr>') + '</tbody></table>';
 }
-function liqResumenHTML(){
+function liqResumenHTML(pdf){
   if(!LIQ.resumen.length) return '';
-  return '<table style="max-width:560px"><tbody>' + LIQ.resumen.map(([t,v,k])=>`<tr${t==='Total a liquidar'?' style="font-weight:800;background:#FDF3D8"':''}><td>${escLiq(t)}</td><td style="text-align:right">${k==='n' ? String(v).replace('.',',') : fmtMoney(v||0)}</td></tr>`).join('') + '</tbody></table>';
+  return '<table style="max-width:560px"><tbody>' + LIQ.resumen.filter(r=>!(pdf && r[3]==='interno')).map(([t,v,k])=>`<tr${t==='Total a liquidar'?' style="font-weight:800;background:#FDF3D8"':''}><td>${escLiq(t)}</td><td style="text-align:right">${k==='n' ? String(v).replace('.',',') : fmtMoney(v||0)}</td></tr>`).join('') + '</tbody></table>';
 }
 function liqCuerpoHTML(pdf){
   return LIQ.secciones.map(s=>`<h3 style="font-size:14px;margin:18px 0 8px">${escLiq(s.titulo)}</h3><div style="overflow-x:auto">${liqTablaHTML(s, pdf)}</div>`).join('');
@@ -2307,7 +2307,7 @@ function descargarLiquidacionCSV(){
   const q = v => '"' + String(v).replace(/"/g,'""') + '"';
   const val = (c,f)=>{ if(c[2]==='pago'){ const p = liqPagoDe(f.id); return q(p ? 'Pagado ' + p.fecha_pago : 'Pendiente'); } const v = f[c[1]]; return (c[2]==='$') ? Math.round(+v||0) : (c[2]==='n'||c[2]==='%') ? String(v??0).replace('.',',') : q(v??''); };
   const L = [[q('Liquidación - ' + LIQ.nombre), q(LIQ_TIPOS[LIQ.tipo]), q(nombreMesLiq(LIQ.mes))].join(';'), ''];
-  LIQ.resumen.forEach(([t,v,k])=>L.push([q(t), k==='n' ? String(v).replace('.',',') : Math.round(+v||0)].join(';')));
+  LIQ.resumen.filter(r=>r[3]!=='interno').forEach(([t,v,k])=>L.push([q(t), k==='n' ? String(v).replace('.',',') : Math.round(+v||0)].join(';')));
   LIQ.notas.forEach(n=>L.push(q(n)));
   LIQ.secciones.forEach(s=>{
     L.push(''); L.push(q(s.titulo)); L.push(s.cols.map(c=>q(c[0])).join(';'));
@@ -2341,7 +2341,7 @@ function imprimirLiquidacion(){
     '.tot{margin-top:18px;font-size:15px;font-weight:700}.nota{font-size:11.5px;color:#4A5865;margin-top:6px}img{height:34px;margin-bottom:12px;display:block}</style></head><body>' +
     '<img src="logo-credixpertos.png" alt="Credixpertos">' +
     '<h1>Liquidación: ' + escLiq(LIQ.nombre) + '</h1><h2>' + LIQ_TIPOS[LIQ.tipo] + ' · ' + nombreMesLiq(LIQ.mes) + ' · créditos desembolsados en el mes</h2>' +
-    liqResumenHTML() + LIQ.notas.map(n=>'<div class="nota">' + escLiq(n) + '</div>').join('') + liqCuerpoHTML(true) +
+    liqResumenHTML(true) + LIQ.notas.map(n=>'<div class="nota">' + escLiq(n) + '</div>').join('') + liqCuerpoHTML(true) +
     '<div class="tot">Total a liquidar: ' + fmtMoney(LIQ.total) + '</div>' + liqPagosPDF() + LIQ_NOTA_TRIBUTARIA_HTML +
     '</body></html>');
   w.document.close();
