@@ -38,6 +38,8 @@ async function ccPuedeImprimir(tipo, periodo, valor, etiqueta, detalle){
 function ccSello(elId){
   const el = document.getElementById(elId); if(!el) return;
   const s = CCA.aprobada;
+  // Con aprobación, el documento sale con la firma del gerente; sin ella, la línea queda vacía
+  document.querySelectorAll('.cc-firma-gerente').forEach(img=>{ img.style.display = s ? 'block' : 'none'; });
   el.textContent = s ? `Aprobada por Sebastián Molina Quintero el ${new Date(s.revisado_en || s.solicitado_en).toLocaleDateString('es-CO',{day:'numeric',month:'long',year:'numeric'})} · código ${String(s.id).slice(0,8).toUpperCase()}` : '';
 }
 // Texto de estado junto al botón
