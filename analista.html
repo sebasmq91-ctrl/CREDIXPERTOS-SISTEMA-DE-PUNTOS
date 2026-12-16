@@ -144,6 +144,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
       <button class="btn btn-ghost" onclick="guardarCC()">Guardar mis datos</button>
       <button class="btn btn-primary" onclick="imprimirCC()">Descargar cuenta de cobro</button>
     </div>
+    <div id="ccEstado" style="margin-top:8px;font-size:13px"></div>
     <div class="note">La cuenta de cobro muestra el valor total a pagar — nunca la tarifa por punto ni el porcentaje exacto.</div>
   </div>
 
@@ -186,6 +187,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
       <p style="margin:0 0 6px">Manifiesto bajo la gravedad de juramento que los ingresos cobrados en el presente documento corresponden a rentas de trabajo por concepto de comisiones, derivadas de la prestación de servicios personales desarrollados de manera independiente. Asimismo, certifico que no tomaré costos ni deducciones asociados a estos ingresos en mi declaración del impuesto sobre la renta.</p>
       <p style="margin:0">En consecuencia, solicito que la retención en la fuente a título de renta se determine aplicando la tabla progresiva del artículo 383 del Estatuto Tributario, conforme a lo establecido en su parágrafo 2.</p>
     </div>
+    <div id="ccPdfAprobacion" style="margin-top:14px;font-size:11.5px;color:#1F9254;font-weight:700;text-align:center"></div>
     <div style="display:flex;gap:40px;margin-top:50px">
       <div style="flex:1;text-align:center">
         <div style="border-top:1px solid #1C1C2E;padding-top:6px;font-size:12px;color:#0A2540;font-weight:700" id="ccPdfFirmaNombre">—</div>
@@ -200,6 +202,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 </div>
 
 <script src="movil.js"></script>
+<script src="cuentas_cobro.js?v=20261215a"></script>
 <script src="config.js?v=20261212d"></script>
 <script src="ruleta.js?v=20261206d"></script>
 <script src="produccion.js?v=20261211a"></script>
@@ -318,6 +321,7 @@ function selectOrigen(valor){
 }
 
 async function renderTodo(){
+  ccMostrarEstado('ccEstado', 'comisiones', MES_SELECCIONADO);
   const { data: radicados } = await supabase.from('creditos').select('*')
     .eq('titular_id', PERFIL.id).eq('estado', 'radicado').order('created_at');
   renderRadicados(radicados || []);
@@ -559,6 +563,11 @@ async function imprimirCC(){
       <td style="padding:5px 6px;border-bottom:1px solid #E2D9CF">${fmtMoney(parseMonto(r.monto))}</td>
       <td style="padding:5px 6px;border-bottom:1px solid #E2D9CF">${fmtMoney(r.puntos_calculados)}</td>
     </tr>`).join('') || `<tr><td colspan="4" style="padding:8px;text-align:center;color:#6B7280">Sin clientes propios desembolsados este mes.</td></tr>`;
+  const okCC = await ccPuedeImprimir('comisiones', MES_SELECCIONADO, valorEquipo + valorPropios + totalAcelerador, etiquetaDeMes(MES_SELECCIONADO),
+    { equipo: valorEquipo, propios: valorPropios, aceleradores: totalAcelerador });
+  ccMostrarEstado('ccEstado', 'comisiones', MES_SELECCIONADO);
+  if(!okCC) return;
+  ccSello('ccPdfAprobacion');
   document.getElementById('printCC').classList.add('imprimir-activo');
   setTimeout(()=>window.print(), 60);
   setTimeout(()=>document.getElementById('printCC').classList.remove('imprimir-activo'), 500);

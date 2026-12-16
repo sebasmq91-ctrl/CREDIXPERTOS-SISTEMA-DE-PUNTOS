@@ -378,6 +378,11 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 
   <!-- LIQUIDACION DE OFICINAS ALIADAS / FREELANCE -->
   <div class="panel" id="pLiquidacion">
+    <div class="card" id="ccaCard" style="margin-bottom:18px">
+      <h2>Cuentas de cobro por aprobar <span id="ccaCuenta" style="font-size:14px;color:#8A6D23"></span></h2>
+      <p class="sub">Cuando un asesor o analista genera su cuenta de cobro (comisiones del mes u honorarios), llega aquí. Revísala y apruébala; solo entonces podrá descargarla. Si el valor cambia después, tendrá que pedir aprobación otra vez. El sistema compara cada valor con lo que da su liquidación.</p>
+      <div id="ccaLista"><p class="sub">Cargando…</p></div>
+    </div>
     <div class="card">
       <h2>Liquidación individual del mes</h2>
       <p class="sub">Lo que se le liquida a cada persona en el mes, con el detalle crédito por crédito: oficinas aliadas y freelance, asesores de call center, asesores contratados, asesores free y analistas (operaciones y mercado natural). Solo cuentan créditos desembolsados dentro del mes. Descárgalo en Excel o imprímelo / guárdalo como PDF para presentárselo.</p>
@@ -2057,6 +2062,7 @@ function nombreMesLiq(mesISO){
 }
 const LIQ_TIPOS = { oficina_aliada:'Oficina aliada / freelance', call_center:'Asesor call center', planta:'Asesor contratado', free:'Asesor free', analista:'Analista', coordinador:'Coordinador' };
 async function abrirLiquidacion(){
+  ccaCargar();
   if(!LIQ_CARGADO){
     const { data } = await supabase.from('perfiles').select('id,nombre,rol,tipo_asesor,analista_id,activo').order('nombre');
     LIQ_PERFILES = data || [];
@@ -2323,7 +2329,7 @@ function descargarLiquidacionCSV(){
 }
 const LIQ_NOTA_TRIBUTARIA = ['Manifiesto bajo la gravedad de juramento que los ingresos cobrados en el presente documento corresponden a rentas de trabajo por concepto de comisiones, derivadas de la prestación de servicios personales desarrollados de manera independiente. Asimismo, certifico que no tomaré costos ni deducciones asociados a estos ingresos en mi declaración del impuesto sobre la renta.', 'En consecuencia, solicito que la retención en la fuente a título de renta se determine aplicando la tabla progresiva del artículo 383 del Estatuto Tributario, conforme a lo establecido en su parágrafo 2.'];
 const LIQ_NOTA_TRIBUTARIA_HTML = '<div style="margin-top:22px;border:1px solid #E2D9CF;border-radius:8px;padding:12px 16px;font-size:11.5px;line-height:1.5;text-align:justify"><div style="font-size:10.5px;font-weight:700;letter-spacing:1px;margin-bottom:6px">DECLARACIÓN PARA EFECTOS TRIBUTARIOS</div>' + LIQ_NOTA_TRIBUTARIA.map(t=>'<p style="margin:0 0 6px">' + t + '</p>').join('') + '</div>' +
-  '<div style="display:flex;gap:40px;margin-top:50px;font-size:12px"><div style="flex:1;text-align:center;border-top:1px solid #16293A;padding-top:6px">' + 'Firma de quien cobra' + '</div><div style="flex:1;text-align:center;border-top:1px solid #16293A;padding-top:6px">Sebastián Molina Quintero<br><span style="color:#6B7A89">Gerente comercial</span></div></div>';
+  '<div style="display:flex;gap:40px;margin-top:20px;font-size:12px;align-items:flex-end"><div style="flex:1;text-align:center;border-top:1px solid #16293A;padding-top:6px">' + 'Firma de quien cobra' + '</div><div style="flex:1;text-align:center"><img src="' + new URL('firma-gerente.png', location.href).href + '" alt="" style="height:62px;display:block;margin:0 auto -6px"><div style="border-top:1px solid #16293A;padding-top:6px">Sebastián Molina Quintero<br><span style="color:#6B7A89">Gerente comercial</span></div></div></div>';
 function liqPagosPDF(){
   if(!(LIQ.pagos||[]).length) return '<div class="nota">Estado: pendiente de pago.</div>';
   const e = liqEstadoPago();
@@ -2416,6 +2422,60 @@ async function verAbrirLiquidacion(tipo, id, mes){
   document.getElementById('pLiquidacion').scrollIntoView({ behavior:'smooth' });
 }
 
+
+/* ---------- Aprobación de cuentas de cobro (SQL 45) ---------- */
+async function ccaCargar(){
+  const caja = document.getElementById('ccaLista'); if(!caja) return;
+  const { data, error } = await supabase.from('cuentas_cobro_solicitudes').select('*').order('solicitado_en', { ascending:false }).limit(300);
+  if(error){ caja.innerHTML = `<div class="note">Para usar la aprobación de cuentas de cobro falta ejecutar el SQL 45 (${escLiq(error.message)}).</div>`; ccaBadge(0); return; }
+  // Solo la solicitud más reciente de cada persona, tipo y periodo
+  const ultima = {}; (data||[]).forEach(s=>{ const k = s.perfil_id+'|'+s.tipo+'|'+s.periodo; if(!ultima[k]) ultima[k] = s; });
+  const lista = Object.values(ultima);
+  const pend = lista.filter(s=>s.estado==='pendiente');
+  const recientes = lista.filter(s=>s.estado!=='pendiente').slice(0, 12);
+  if(!LIQ_PERFILES.length){ const { data:pf } = await supabase.from('perfiles').select('id,nombre,rol,tipo_asesor,analista_id,activo').order('nombre'); LIQ_PERFILES = pf || []; }
+  const perfil = id => LIQ_PERFILES.find(p=>p.id===id) || { nombre:'—' };
+  // Valor de referencia: la liquidación (comisiones) o el acuerdo (honorarios)
+  const refs = {};
+  for(const s of pend){
+    try{
+      if(s.tipo==='comisiones'){ const p = perfil(s.perfil_id); if(p.id) refs[s.id] = (await calcularPagoPersona(p, s.periodo)).total; }
+      else { const { data:ac } = await supabase.from('honorarios_acuerdos').select('valor_quincena').eq('perfil_id', s.perfil_id).lte('desde', s.periodo).gte('hasta', s.periodo).maybeSingle(); if(ac) refs[s.id] = +ac.valor_quincena; }
+    }catch(e){}
+  }
+  const fila = (s, conAcciones)=>{
+    const ref = refs[s.id], cuadra = ref===undefined ? null : Math.abs(ref - s.valor) <= 1;
+    const tipoLiq = p=> p.rol==='asesor' ? (p.tipo_asesor||'free') : p.rol;
+    const p = perfil(s.perfil_id);
+    return `<tr>
+      <td><b>${escLiq(p.nombre)}</b></td>
+      <td>${s.tipo==='comisiones' ? 'Comisiones' : 'Honorarios'}<div class="sub">${escLiq(s.etiqueta||s.periodo)}</div></td>
+      <td><b>${fmtMoney(s.valor)}</b></td>
+      <td>${conAcciones ? (cuadra===null ? '<span class="sub">—</span>' : (cuadra ? '<span style="color:#1F9254;font-weight:700;font-size:12px">Cuadra con la liquidación</span>' : `<span style="color:#991B1B;font-weight:700;font-size:12px">No cuadra: la liquidación da ${fmtMoney(ref)}</span>`)) : `<span style="font-weight:700;font-size:12px;color:${s.estado==='aprobada'?'#1F9254':'#991B1B'}">${s.estado==='aprobada'?'Aprobada':'Rechazada'}</span>${s.comentario ? `<div class="sub">${escLiq(s.comentario)}</div>` : ''}`}</td>
+      <td class="sub">${new Date(s.solicitado_en).toLocaleDateString('es-CO',{day:'numeric',month:'short'})}</td>
+      <td style="white-space:nowrap">${s.tipo==='comisiones' && p.id ? `<a href="#" style="font-size:12px;margin-right:10px" onclick="verAbrirLiquidacion('${tipoLiq(p)}','${p.id}','${s.periodo}');return false">Ver liquidación</a>` : ''}
+        ${conAcciones ? `<button class="btn btn-primary" style="padding:6px 12px;font-size:12px" onclick="ccaResolver('${s.id}','aprobada')">Aprobar</button>
+        <button class="btn btn-ghost" style="padding:6px 12px;font-size:12px;color:#991B1B" onclick="ccaResolver('${s.id}','rechazada')">Rechazar</button>` : ''}</td></tr>`;
+  };
+  caja.innerHTML = (pend.length
+      ? `<div style="overflow-x:auto"><table><thead><tr><th>Persona</th><th>Cuenta</th><th>Valor</th><th>Revisión</th><th>Enviada</th><th></th></tr></thead><tbody>${pend.map(s=>fila(s,true)).join('')}</tbody></table></div>`
+      : '<p class="sub" style="margin:0">No hay cuentas de cobro pendientes.</p>')
+    + (recientes.length ? `<details style="margin-top:12px"><summary class="sub" style="cursor:pointer">Últimas revisadas (${recientes.length})</summary><div style="overflow-x:auto"><table><tbody>${recientes.map(s=>fila(s,false)).join('')}</tbody></table></div></details>` : '');
+  ccaBadge(pend.length);
+}
+function ccaBadge(n){
+  const t = document.querySelector('.tab[data-panel="pLiquidacion"]'); if(t) t.textContent = 'Liquidación' + (n ? ' (' + n + ' por aprobar)' : '');
+  const c = document.getElementById('ccaCuenta'); if(c) c.textContent = n ? '· ' + n + ' pendiente(s)' : '';
+}
+async function ccaResolver(id, estado){
+  let comentario = null;
+  if(estado==='rechazada'){ comentario = prompt('¿Por qué la rechazas? (la persona verá este motivo)'); if(comentario===null) return; comentario = comentario.trim() || null; }
+  else if(!confirm('¿Aprobar esta cuenta de cobro? La persona podrá descargarla.')) return;
+  const { error } = await supabase.from('cuentas_cobro_solicitudes').update({ estado, comentario, revisado_por: PERFIL ? PERFIL.id : null, revisado_en: new Date().toISOString() }).eq('id', id);
+  if(error){ alert('No se pudo guardar: ' + error.message); return; }
+  await ccaCargar();
+}
+
 /* ---------- Asistencia (módulo compartido en asistencia.js) ---------- */
 async function abrirRuleta(){
   await montarRuletaGestion(document.getElementById('ruletaRaiz'), { rol:'admin', perfilId: PERFIL.id });
@@ -2432,6 +2492,7 @@ async function abrirAsistencia(){
 }
 
 iniciar();
+setTimeout(()=>{ try{ ccaCargar(); }catch(e){} }, 2500);
 </script>
 </body>
 </html>

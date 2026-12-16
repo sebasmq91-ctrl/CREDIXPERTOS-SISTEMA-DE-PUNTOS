@@ -151,6 +151,14 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
     </div>
   </div>
 
+  <!-- HONORARIOS POR GESTIÓN COMERCIAL (solo quien tiene acuerdo) -->
+  <div class="card" id="honorariosCard" style="display:none">
+    <h2>Honorarios por gestión comercial</h2>
+    <p class="sub" id="honorariosSub"></p>
+    <div id="honorariosLista"></div>
+    <p class="sub" style="margin-top:10px">La cuenta de cobro usa tus datos de pago de abajo ("Genera tu cuenta de cobro"). Revisa que estén completos antes de descargarla.</p>
+  </div>
+
   <!-- CUENTA DE COBRO -->
   <div class="card">
     <h2>5 · Genera tu cuenta de cobro de <span id="mesEtiquetaCC">—</span></h2>
@@ -164,6 +172,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
       <button class="btn btn-ghost" onclick="guardarCC()">Guardar mis datos</button>
       <button class="btn btn-primary" onclick="imprimirCC()">Descargar cuenta de cobro</button>
     </div>
+    <div id="ccEstado" style="margin-top:8px;font-size:13px"></div>
   </div>
 
 </div>
@@ -196,6 +205,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
       <p style="margin:0 0 6px">Manifiesto bajo la gravedad de juramento que los ingresos cobrados en el presente documento corresponden a rentas de trabajo por concepto de comisiones, derivadas de la prestación de servicios personales desarrollados de manera independiente. Asimismo, certifico que no tomaré costos ni deducciones asociados a estos ingresos en mi declaración del impuesto sobre la renta.</p>
       <p style="margin:0">En consecuencia, solicito que la retención en la fuente a título de renta se determine aplicando la tabla progresiva del artículo 383 del Estatuto Tributario, conforme a lo establecido en su parágrafo 2.</p>
     </div>
+    <div id="ccPdfAprobacion" style="margin-top:14px;font-size:11.5px;color:#1F9254;font-weight:700;text-align:center"></div>
     <div style="display:flex;gap:40px;margin-top:50px">
       <div style="flex:1;text-align:center">
         <div style="border-top:1px solid #1C1C2E;padding-top:6px;font-size:12px;color:#0A2540;font-weight:700" id="ccPdfFirmaAsesorNombre">—</div>
@@ -209,7 +219,46 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   </div>
 </div>
 
+<div class="print-doc" id="printHon">
+  <div style="max-width:680px;margin:0 auto;padding:30px;font-family:'DM Sans',sans-serif">
+    <div style="background:linear-gradient(135deg,#0A2540,#1a3d5c);color:white;padding:22px 28px;border-radius:12px;margin-bottom:20px">
+      <div style="font-size:11px;font-weight:700;letter-spacing:2px;color:#00B4C8">CREDIXPERTOS</div>
+      <div style="font-family:Georgia,serif;font-size:22px">Cuenta de cobro</div>
+      <div style="font-size:12px;color:rgba(255,255,255,0.65)" id="honFecha"></div>
+    </div>
+    <p style="font-size:13px;color:#1C1C2E;margin:0 0 14px"><b>Credixpertos</b><br>debe a:</p>
+    <table style="width:100%;border-collapse:collapse;margin-bottom:20px">
+      <tr><td style="padding:6px 0;color:#6B7280;font-size:13px;width:35%">Nombre</td><td style="padding:6px 0;font-weight:700;color:#0A2540" id="honNombre">—</td></tr>
+      <tr><td style="padding:6px 0;color:#6B7280;font-size:13px">Cédula</td><td style="padding:6px 0;font-weight:700;color:#0A2540" id="honCedula">—</td></tr>
+      <tr><td style="padding:6px 0;color:#6B7280;font-size:13px">Cuenta de pago</td><td style="padding:6px 0;font-weight:700;color:#0A2540" id="honCuenta">—</td></tr>
+    </table>
+    <div style="background:#F8F6F1;border-radius:10px;padding:16px 18px">
+      <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#6B7280">CONCEPTO</div>
+      <div style="font-size:14px;color:#0A2540;margin-top:4px" id="honConcepto">—</div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:15px;border-top:1px solid #E2D9CF;padding-top:10px;margin-top:12px"><span style="color:#0A2540;font-weight:700">Valor a pagar</span><b style="color:#0A2540;font-size:20px" id="honValor">$0</b></div>
+      <div style="font-size:12px;color:#6B7280;margin-top:4px;text-align:right" id="honLetras"></div>
+    </div>
+    <div style="margin-top:22px;border:1px solid #E2D9CF;border-radius:10px;padding:12px 16px;font-size:11.5px;line-height:1.5;color:#1C1C2E;text-align:justify">
+      <div style="font-size:10.5px;font-weight:700;letter-spacing:1px;color:#0A2540;margin-bottom:6px">DECLARACIÓN PARA EFECTOS TRIBUTARIOS</div>
+      <p style="margin:0 0 6px">Manifiesto bajo la gravedad de juramento que los ingresos cobrados en el presente documento corresponden a rentas de trabajo por concepto de honorarios, derivadas de la prestación de servicios personales desarrollados de manera independiente. Asimismo, certifico que no tomaré costos ni deducciones asociados a estos ingresos en mi declaración del impuesto sobre la renta.</p>
+      <p style="margin:0">En consecuencia, solicito que la retención en la fuente a título de renta se determine aplicando la tabla progresiva del artículo 383 del Estatuto Tributario, conforme a lo establecido en su parágrafo 2.</p>
+    </div>
+    <div id="honAprobacion" style="margin-top:14px;font-size:11.5px;color:#1F9254;font-weight:700;text-align:center"></div>
+    <div style="display:flex;gap:40px;margin-top:50px">
+      <div style="flex:1;text-align:center">
+        <div style="border-top:1px solid #1C1C2E;padding-top:6px;font-size:12px;color:#0A2540;font-weight:700" id="honFirma">—</div>
+        <div style="font-size:11px;color:#6B7280">Firma de quien cobra</div>
+      </div>
+      <div style="flex:1;text-align:center">
+        <div style="border-top:1px solid #1C1C2E;padding-top:6px;font-size:12px;color:#0A2540;font-weight:700">Sebastián Molina Quintero</div>
+        <div style="font-size:11px;color:#6B7280">Firma del gerente comercial</div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script src="movil.js"></script>
+<script src="cuentas_cobro.js?v=20261215a"></script>
 <script src="config.js?v=20261212d"></script>
 <script src="ruleta.js?v=20261206d"></script>
 <script src="produccion.js?v=20261211a"></script>
@@ -284,6 +333,7 @@ async function iniciar(){
   document.getElementById('ccCuenta').value = CC.cuenta || '';
 
   await renderTodo();
+  await cargarHonorarios();
   setInterval(cargarAlertaRadicados, 60000);
   montarBienvenidaAsesor(document.getElementById('bienvenidaRaiz'), PERFIL);
   montarBiblioteca(document.getElementById('bibliotecaRaiz'));
@@ -396,6 +446,7 @@ async function registrarDesdeAnalista(id){
 }
 
 async function renderTodo(){
+  ccMostrarEstado('ccEstado', 'comisiones', MES_SELECCIONADO);
   const { data: radicados } = await supabase.from('creditos').select('*')
     .eq('titular_id', PERFIL.id).eq('estado', 'radicado').order('created_at');
   RADICADOS_ACTUALES = radicados || [];
@@ -677,9 +728,118 @@ async function imprimirCC(){
       <td style="padding:5px 6px;border-bottom:1px solid #E2D9CF">${fmtNum(r.puntos_calculados)}</td>
       <td style="padding:5px 6px;border-bottom:1px solid #E2D9CF">${fmtMoney(comisionCreditoAsesor(r, ajusteCC, cfgMes?cfgMes.valor_punto:0))}</td>
     </tr>`).join('') || `<tr><td colspan="5" style="padding:8px;text-align:center;color:#6B7280">Sin desembolsos este mes.</td></tr>`;
+  // Solo se descarga si Sebastián ya la aprobó por este mismo valor
+  const okCC = await ccPuedeImprimir('comisiones', MES_SELECCIONADO, bono + totalAcelerador, etiquetaDeMes(MES_SELECCIONADO),
+    { creditos: filas.length, comision: comisionVariable, garantizado, aceleradores: totalAcelerador });
+  ccMostrarEstado('ccEstado', 'comisiones', MES_SELECCIONADO);
+  if(!okCC) return;
+  ccSello('ccPdfAprobacion');
   document.getElementById('printCC').classList.add('imprimir-activo');
   setTimeout(()=>window.print(), 60);
   setTimeout(()=>document.getElementById('printCC').classList.remove('imprimir-activo'), 500);
+}
+
+/* ---------- Honorarios por gestión comercial (SQL 44) ---------- */
+let HON = { acuerdos:[], cobros:[] };
+function honQuincenas(a){
+  // Quincenas de la vigencia: del 1 al 15 y del 16 al fin de mes (recortadas a desde/hasta)
+  const out = []; let d = new Date(a.desde + 'T12:00:00');
+  const fin = a.hasta;
+  while(true){
+    const y = d.getFullYear(), m = d.getMonth();
+    const mes = y + '-' + String(m+1).padStart(2,'0');
+    const ultimo = new Date(y, m+1, 0).getDate();
+    [[mes+'-01', mes+'-15'], [mes+'-16', mes+'-'+String(ultimo).padStart(2,'0')]].forEach(([i,f])=>{
+      const ini = i < a.desde ? a.desde : i, fn = f > fin ? fin : f;
+      if(ini <= fn && ini <= fin && fn >= a.desde) out.push({ ini, fin:fn });
+    });
+    if(mes >= fin.slice(0,7)) break;
+    d = new Date(y, m+1, 1, 12);
+  }
+  return out;
+}
+function honFechaLarga(iso){ return new Date(iso + 'T12:00:00').toLocaleDateString('es-CO', { day:'numeric', month:'long', year:'numeric' }); }
+function honPeriodo(q){
+  const a = new Date(q.ini+'T12:00:00'), b = new Date(q.fin+'T12:00:00');
+  const mesA = a.toLocaleDateString('es-CO',{month:'long'}), mesB = b.toLocaleDateString('es-CO',{month:'long'});
+  return mesA===mesB && a.getFullYear()===b.getFullYear()
+    ? `del ${a.getDate()} al ${b.getDate()} de ${mesB} de ${b.getFullYear()}`
+    : `del ${a.getDate()} de ${mesA} al ${b.getDate()} de ${mesB} de ${b.getFullYear()}`;
+}
+// Número a letras en español (pesos colombianos)
+function enLetras(n){
+  n = Math.round(n);
+  const U = ['','uno','dos','tres','cuatro','cinco','seis','siete','ocho','nueve','diez','once','doce','trece','catorce','quince','dieciséis','diecisiete','dieciocho','diecinueve','veinte','veintiuno','veintidós','veintitrés','veinticuatro','veinticinco','veintiséis','veintisiete','veintiocho','veintinueve'];
+  const D = ['','','','treinta','cuarenta','cincuenta','sesenta','setenta','ochenta','noventa'];
+  const C = ['','ciento','doscientos','trescientos','cuatrocientos','quinientos','seiscientos','setecientos','ochocientos','novecientos'];
+  const menor1000 = x=>{
+    if(x===0) return ''; if(x===100) return 'cien';
+    const c = Math.floor(x/100), r = x%100; let s = C[c];
+    if(r){ const t = r<30 ? U[r] : D[Math.floor(r/10)] + (r%10 ? ' y ' + U[r%10] : ''); s = (s ? s + ' ' : '') + t; }
+    return s;
+  };
+  if(n===0) return 'cero pesos';
+  const mill = Math.floor(n/1000000), miles = Math.floor((n%1000000)/1000), resto = n%1000;
+  let s = '';
+  if(mill) s += (mill===1 ? 'un millón' : menor1000(mill).replace(/uno$/,'un') + ' millones');
+  if(miles) s += (s?' ':'') + (miles===1 ? 'mil' : menor1000(miles).replace(/veintiuno$/,'veintiún').replace(/uno$/,'un') + ' mil');
+  if(resto) s += (s?' ':'') + menor1000(resto);
+  const deP = !miles && !resto && mill ? ' de pesos' : ' pesos';
+  return s.replace(/veintiuno$/,'veintiún').replace(/uno$/,'un') + deP;
+}
+async function cargarHonorarios(){
+  const card = document.getElementById('honorariosCard'); if(!card) return;
+  const [rA, rC] = await Promise.all([
+    supabase.from('honorarios_acuerdos').select('*').eq('perfil_id', PERFIL.id).eq('activo', true).order('desde'),
+    supabase.from('honorarios_cobros').select('*').eq('perfil_id', PERFIL.id),
+  ]);
+  const { data: sols } = await supabase.from('cuentas_cobro_solicitudes').select('periodo,estado,solicitado_en,comentario').eq('perfil_id', PERFIL.id).eq('tipo','honorarios').order('solicitado_en',{ascending:false});
+  HON.sol = {}; (sols||[]).forEach(s=>{ if(!HON.sol[s.periodo]) HON.sol[s.periodo] = s; });
+  HON.acuerdos = rA.error ? [] : (rA.data || []);
+  HON.cobros = rC.error ? [] : (rC.data || []);
+  if(!HON.acuerdos.length){ card.style.display = 'none'; return; }
+  card.style.display = '';
+  const hoy = new Date().toISOString().slice(0,10);
+  document.getElementById('honorariosSub').textContent = HON.acuerdos.map(a=>`${a.concepto}: ${fmtMoney(a.valor_quincena)} por quincena, del ${honFechaLarga(a.desde)} al ${honFechaLarga(a.hasta)}.`).join(' ') + ' Cada cuenta de cobro se habilita el último día de su quincena; primero se envía a aprobación y, cuando Sebastián la aprueba, la descargas.';
+  document.getElementById('honorariosLista').innerHTML = '<div style="overflow-x:auto"><table><thead><tr><th>Quincena</th><th>Valor</th><th>Estado</th><th></th></tr></thead><tbody>' +
+    HON.acuerdos.flatMap(a=>honQuincenas(a).map(q=>{
+      const hecho = HON.cobros.find(c=>c.acuerdo_id===a.id && c.periodo_inicio===q.ini);
+      const lista = hoy >= q.fin;
+      return `<tr><td>${honPeriodo(q).replace(/^del /,'Del ')}</td><td><b>${fmtMoney(a.valor_quincena)}</b></td>
+        <td>${(()=>{ const s = (HON.sol||{})[q.ini];
+            if(s && s.estado==='aprobada') return '<span style="color:#1F9254;font-weight:700;font-size:12px">Aprobada' + (hecho ? ' · descargada' : '') + '</span>';
+            if(s && s.estado==='pendiente') return '<span style="color:#8A6D23;font-weight:700;font-size:12px">En revisión</span>';
+            if(s && s.estado==='rechazada') return '<span style="color:#991B1B;font-weight:700;font-size:12px">Rechazada' + (s.comentario ? ': ' + s.comentario : '') + '</span>';
+            return lista ? '<span style="color:#8A6D23;font-weight:700;font-size:12px">Lista para cobrar</span>' : '<span class="sub">Disponible el ' + honFechaLarga(q.fin) + '</span>'; })()}</td>
+        <td>${lista ? (()=>{ const s = (HON.sol||{})[q.ini]; const ap = s && s.estado==='aprobada'; const pen = s && s.estado==='pendiente';
+            return pen ? '' : `<button class="btn ${ap ? 'btn-primary' : 'btn-ghost'}" style="padding:7px 14px;font-size:12px" onclick="imprimirHonorarios('${a.id}','${q.ini}','${q.fin}')">${ap ? 'Descargar cuenta de cobro' : 'Enviar a aprobación'}</button>`; })() : ''}</td></tr>`;
+    })).join('') + '</tbody></table></div>';
+}
+async function imprimirHonorarios(acuerdoId, ini, fin){
+  const a = HON.acuerdos.find(x=>x.id===acuerdoId); if(!a) return;
+  if(!CC.nombre || !CC.cedula || !CC.banco || !CC.cuenta){
+    alert('Antes de generar la cuenta de cobro completa tus datos de pago (nombre, cédula, banco y cuenta) en "Genera tu cuenta de cobro" y toca "Guardar mis datos".'); return;
+  }
+  const q = { ini, fin };
+  document.getElementById('honFecha').textContent = 'Generada el ' + new Date().toLocaleDateString('es-CO',{day:'numeric',month:'long',year:'numeric'});
+  document.getElementById('honNombre').textContent = CC.nombre;
+  document.getElementById('honCedula').textContent = CC.cedula;
+  document.getElementById('honCuenta').textContent = CC.banco + ' · ' + CC.cuenta;
+  document.getElementById('honFirma').textContent = CC.nombre;
+  document.getElementById('honConcepto').textContent = `${a.concepto}, correspondientes al periodo ${honPeriodo(q)}.`;
+  document.getElementById('honValor').textContent = fmtMoney(a.valor_quincena);
+  const letras = enLetras(+a.valor_quincena);
+  document.getElementById('honLetras').textContent = 'Son: ' + letras.charAt(0).toUpperCase() + letras.slice(1) + ' m/cte.';
+  const okH = await ccPuedeImprimir('honorarios', ini, +a.valor_quincena, 'honorarios ' + honPeriodo(q), { acuerdo: a.id, fin });
+  if(!okH){ cargarHonorarios(); return; }
+  ccSello('honAprobacion');
+  if(!HON.cobros.find(c=>c.acuerdo_id===a.id && c.periodo_inicio===ini)){
+    await supabase.from('honorarios_cobros').insert({ acuerdo_id:a.id, perfil_id:PERFIL.id, periodo_inicio:ini, periodo_fin:fin, valor:a.valor_quincena });
+  }
+  const doc = document.getElementById('printHon');
+  doc.classList.add('imprimir-activo');
+  setTimeout(()=>window.print(), 60);
+  setTimeout(()=>{ doc.classList.remove('imprimir-activo'); cargarHonorarios(); }, 500);
 }
 
 iniciar();
