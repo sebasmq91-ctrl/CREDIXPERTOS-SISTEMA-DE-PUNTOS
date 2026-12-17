@@ -518,7 +518,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 <script src="config.js?v=20261212d"></script>
 <script src="asistencia.js?v=20261211a"></script>
 <script src="produccion.js?v=20261211a"></script>
-<script src="auditoria.js?v=20261211a"></script>
+<script src="auditoria.js?v=20261215a"></script>
 <script src="bienvenida.js?v=20261206c"></script>
 <script src="gestion_vivo.js?v=20261202b"></script>
 <script src="ruleta.js"></script>
@@ -2296,7 +2296,8 @@ function liqResumenHTML(pdf){
   return '<table style="max-width:560px"><tbody>' + LIQ.resumen.filter(r=>!(pdf && r[3]==='interno')).map(([t,v,k])=>`<tr${t==='Total a liquidar'?' style="font-weight:800;background:#FDF3D8"':''}><td>${escLiq(t)}</td><td style="text-align:right">${k==='n' ? String(v).replace('.',',') : fmtMoney(v||0)}</td></tr>`).join('') + '</tbody></table>';
 }
 function liqCuerpoHTML(pdf){
-  return LIQ.secciones.map(s=>`<h3 style="font-size:14px;margin:18px 0 8px">${escLiq(s.titulo)}</h3><div style="overflow-x:auto">${liqTablaHTML(s, pdf)}</div>`).join('');
+  // En el PDF la tabla va sin barra de desplazamiento, para que no se corte ninguna columna
+  return LIQ.secciones.map(s=>`<h3 style="font-size:14px;margin:18px 0 8px">${escLiq(s.titulo)}</h3><div style="${pdf ? '' : 'overflow-x:auto'}">${liqTablaHTML(s, pdf)}</div>`).join('');
 }
 function renderLiquidacion(){
   const nota = document.getElementById('liqNota');
@@ -2343,7 +2344,7 @@ function imprimirLiquidacion(){
   if(!w){ alert('El navegador bloqueó la ventana. Permite ventanas emergentes para esta página e intenta de nuevo.'); return; }
   w.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Liquidación ' + escLiq(LIQ.nombre) + ' ' + LIQ.mes + '</title>' +
     '<style>body{font-family:Arial,sans-serif;color:#16293A;margin:28px}h1{font-size:20px;margin:0}h2{font-size:14px;font-weight:400;color:#6B7A89;margin:4px 0 18px}h3{font-size:13px;margin:20px 0 6px}' +
-    'table{width:100%;border-collapse:collapse;font-size:12px}th{background:#16293A;color:#fff;text-align:left;padding:8px;font-size:11px}td{padding:7px 8px;border-bottom:1px solid #E6EAEE}' +
+    'table{width:100%;border-collapse:collapse;font-size:11px;table-layout:auto}th{background:#16293A;color:#fff;text-align:left;padding:6px;font-size:10px}td{padding:6px;border-bottom:1px solid #E6EAEE}' +'@media print{th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
     '.tot{margin-top:18px;font-size:15px;font-weight:700}.nota{font-size:11.5px;color:#4A5865;margin-top:6px}img{height:34px;margin-bottom:12px;display:block}</style></head><body>' +
     '<img src="logo-credixpertos.png" alt="Credixpertos">' +
     '<h1>Liquidación: ' + escLiq(LIQ.nombre) + '</h1><h2>' + LIQ_TIPOS[LIQ.tipo] + ' · ' + nombreMesLiq(LIQ.mes) + ' · créditos desembolsados en el mes</h2>' +
@@ -2352,7 +2353,16 @@ function imprimirLiquidacion(){
     '</body></html>');
   w.document.close();
   w.focus();
-  setTimeout(()=>w.print(), 400);
+  // Espera a que carguen la firma y el logo antes de imprimir (si no, salen en blanco)
+  const imprimirYa = ()=>{ try{ w.print(); }catch(e){} };
+  const imgs = Array.from(w.document.images);
+  let pendientes = imgs.filter(im=>!im.complete).length;
+  if(!pendientes) setTimeout(imprimirYa, 200);
+  else {
+    let hecho = false; const fin = ()=>{ if(!hecho){ hecho = true; setTimeout(imprimirYa, 150); } };
+    imgs.forEach(im=>{ if(!im.complete){ im.onload = im.onerror = ()=>{ if(--pendientes<=0) fin(); }; } });
+    setTimeout(fin, 4000);
+  }
 }
 
 
