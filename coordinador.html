@@ -92,6 +92,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
       <div class="tab" data-panel="pUsuarios" onclick="cambiarTab('pUsuarios')">Usuarios</div>
       <div class="tab" data-panel="pAceleradores" onclick="cambiarTab('pAceleradores'); cargarAceleradores();">Aceleradores</div>
       <div class="tab" data-panel="pProduccion" onclick="cambiarTab('pProduccion'); abrirProduccion();">Producción diaria</div>
+      <div class="tab" data-panel="pAuditoria" onclick="cambiarTab('pAuditoria'); abrirAuditoria();">Auditoría</div>
       <div class="tab" data-panel="pAsistencia" onclick="cambiarTab('pAsistencia'); abrirAsistencia();">Asistencia</div>
       <div class="tab" data-panel="pRuleta" onclick="cambiarTab('pRuleta'); abrirRuleta();">Ruleta</div>
     </div>
@@ -205,6 +206,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   <!-- ASISTENCIA -->
   <!-- PRODUCCIÓN DIARIA -->
   <div class="panel" id="pProduccion"><div id="produccionRaiz"></div></div>
+  <div class="panel" id="pAuditoria"><div id="auditoriaRaiz"></div></div>
   <div class="panel" id="pAsistencia"><div id="asistenciaRaiz"></div></div>
   <div class="panel" id="pRuleta"><div id="ruletaRaiz"></div></div>
 
@@ -240,8 +242,8 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
 
 <script src="config.js?v=20261212d"></script>
 <script src="asistencia.js?v=20261211a"></script>
-<script src="produccion.js?v=20261211a"></script>
-<script src="auditoria.js?v=20261211a"></script>
+<script src="produccion.js?v=20261219a"></script>
+<script src="auditoria.js?v=20261215a"></script>
 <script src="gestion_vivo.js?v=20261202b"></script>
 <script src="ruleta.js"></script>
 <script>
@@ -253,6 +255,7 @@ let ACEL_MES = [];
 const ROL_ETIQUETA = { asesor:'Asesor', analista:'Analista', oficina_aliada:'Oficina aliada', coordinador:'Coordinador', admin:'Administrador' };
 
 function esc(t){ return String(t==null?'':t).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function abrirAuditoria(){ await montarAuditoria(document.getElementById('auditoriaRaiz')); }
 function cambiarTab(id){
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('activo', t.dataset.panel===id));
   document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('activo', p.id===id));
