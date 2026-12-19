@@ -1388,7 +1388,7 @@ async function cargarConsolidado(){
   selEntidad.innerHTML = '<option value="">Todas</option>' + ENTIDADES.map(e=>`<option value="${e.id}">${e.nombre}</option>`).join('');
   selEntidad.value = vE;
   const selTitular = document.getElementById('consFiltroTitular'), vT = selTitular.value;
-  const usados = new Set(CONSOLIDADO_CREDITOS.map(c=>c.titular_id));
+  const usados = new Set(CONSOLIDADO_CREDITOS.flatMap(c=>[c.titular_id, c.aliado_id].filter(Boolean)));
   selTitular.innerHTML = '<option value="">Todos</option>' + CONS_PERFILES.filter(p=>usados.has(p.id))
     .map(p=>`<option value="${p.id}">${p.nombre} · ${ETIQUETA_ROL_CONS[p.rol]||p.rol}</option>`).join('');
   selTitular.value = vT;
@@ -1415,7 +1415,7 @@ async function renderConsolidado(){
 
   const filas = CONSOLIDADO_CREDITOS.filter(c=>{
     if(fEntidad && c.entidad_id !== fEntidad) return false;
-    if(fTitular && c.titular_id !== fTitular) return false;
+    if(fTitular && c.titular_id !== fTitular && c.aliado_id !== fTitular) return false;   // incluye los leads de la oficina aliada que trabajó un asesor
     if(fEstado && c.estado !== fEstado) return false;
     if(fTexto && !(`${c.cliente||''} ${c.cedula_cliente||''}`.toLowerCase().includes(fTexto))) return false;
     return true;
