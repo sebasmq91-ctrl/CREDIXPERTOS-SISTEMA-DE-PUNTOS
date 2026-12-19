@@ -515,6 +515,45 @@ async function calcularComisionEquipoAnalistaLegacy(asesorIds, analistaId, mesIS
 }
 
 // =====================================================================
+// LEAD DE OFICINA ALIADA TERMINADO POR UN ASESOR (SQL 48, columna creditos.aliado_id)
+// El crédito es del asesor (le cuenta para pisos y metas) y se le paga como siempre.
+// De la comisión de la entidad, lo que queda después del pago del asesor se reparte
+// mitad para la oficina aliada y mitad para Credixpertos. Si el asesor no cumple sus
+// pisos (su pago del crédito es $0), toda la comisión va mitad y mitad.
+// =====================================================================
+function esLeadAliado(c){ return !!(c && c.aliado_id && c.aliado_id !== c.titular_id && (c.perfiles||{}).rol !== 'oficina_aliada'); }
+function repartoLeadAliado(c, comisionTitular){
+  const ingreso = millonesExactos(c.monto) * (+((c.entidades||{}).entidad_paga) || 0);
+  const titular = Math.max(0, +comisionTitular || 0);
+  const resto = Math.max(0, ingreso - titular);
+  return { ingreso, titular, aliado: resto / 2, empresa: ingreso - titular - resto / 2 };
+}
+// Créditos desembolsados en el mes que son leads de esta oficina aliada, con su reparto
+async function creditosLeadAliado(aliadoId, mes){
+  const ini = mes + '-01', fin = primerDiaMesSiguiente(mes);
+  const sel = '*, entidades:entidad_id(nombre, tipo, entidad_paga, pago_planta_natural, pago_planta_empresa), perfiles:titular_id(nombre, rol, tipo_asesor)';
+  const { data, error } = await supabase.from('creditos').select(sel).eq('aliado_id', aliadoId).eq('estado','desembolsado')
+    .gte('fecha_desembolso', ini).lt('fecha_desembolso', fin).order('fecha_desembolso');
+  if(error || !data) return [];
+  const lista = data.filter(esLeadAliado);
+  const cfg = await configVigente(ultimoDiaDelMes(mes)); const vp = cfg ? cfg.valor_punto : 0;
+  const aj = {};
+  for(const t of [...new Set(lista.filter(c=>c.perfiles?.rol==='asesor').map(c=>c.titular_id))]){
+    const { data: suyos } = await supabase.from('creditos').select('*, entidades:entidad_id(nombre, tipo, entidad_paga, pago_planta_natural, pago_planta_empresa)')
+      .eq('titular_id', t).eq('estado','desembolsado').gte('fecha_desembolso', ini).lt('fecha_desembolso', fin);
+    const c0 = lista.find(c=>c.titular_id===t);
+    aj[t] = evaluarAjusteAsesor(c0.perfiles?.tipo_asesor, mes, suyos || []);
+  }
+  return lista.map(c=>{
+    const rol = c.perfiles?.rol; let ct = 0;
+    if(rol==='asesor') ct = comisionCreditoAsesor(c, aj[c.titular_id], vp);
+    else if(rol==='coordinador') ct = (+c.puntos_calculados||0) * vp;
+    else if(rol==='analista' && analistaPropioCuenta(c)) ct = +c.puntos_calculados || 0;
+    return Object.assign({}, c, { reparto: repartoLeadAliado(c, ct) });
+  });
+}
+
+// =====================================================================
 // PAGO DE UNA PERSONA EN UN MES — un solo cálculo con las mismas reglas
 // que usan el portal del asesor y el de la analista. Lo usa el admin para
 // verificar que la liquidación, el cierre y lo que la persona ve coincidan.
@@ -544,6 +583,9 @@ async function calcularPagoPersona(perfil, mes){
     r.porCreditos = b.comisionVariable || 0; r.garantizadoNivel = b.garantizado || 0;
   } else if(perfil.rol==='oficina_aliada'){
     r.porCreditos = cred.reduce((s,c)=>s+(+c.puntos_calculados||0),0);
+    const leads = await creditosLeadAliado(perfil.id, mes);
+    r.leadsAsesor = leads.reduce((s,c)=>s+c.reparto.aliado,0);
+    r.porCreditos += r.leadsAsesor;
   } else if(perfil.rol==='coordinador'){
     const cfg = await configVigente(ultimoDiaDelMes(mes));
     r.porCreditos = cred.reduce((s,c)=>s+(+c.puntos_calculados||0),0) * (cfg ? cfg.valor_punto : 0);

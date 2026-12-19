@@ -456,6 +456,8 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
       <div><label>Origen</label><select id="cmOrigen"></select></div>
       <div class="dos"><label>Titular (a quién le cuenta el crédito)</label><select id="cmTitular"></select></div>
       <div><label>Analista que lo gestionó</label><select id="cmGestion"></select></div>
+      <div class="dos"><label>Lead de oficina aliada (si lo trajo un aliado y lo terminó un asesor)</label><select id="cmAliado"></select>
+        <div style="font-size:11.5px;color:var(--muted);margin-top:4px">El asesor cobra como siempre; lo que sobra de la comisión va mitad para la oficina aliada y mitad para Credixpertos.</div></div>
       <div><label>Estado</label>
         <select id="cmEstado" onchange="cmEstadoCambio()"><option value="radicado">Radicado (pendiente)</option><option value="desembolsado">Desembolsado</option></select></div>
       <div><label>Fecha de radicación</label><input type="date" id="cmFRad"></div>
@@ -515,7 +517,7 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
   </div>
 </div>
 
-<script src="config.js?v=20261212d"></script>
+<script src="config.js?v=20261219c"></script>
 <script src="asistencia.js?v=20261211a"></script>
 <script src="produccion.js?v=20261219b"></script>
 <script src="auditoria.js?v=20261215a"></script>
@@ -874,12 +876,19 @@ async function cargarRentabilidad(desembolsos, cfg){
     }
   });
   let costoAsesores = 0;
+  const ajRent = {};
+  Object.keys(puntosPorAsesor).forEach(id=>{ ajRent[id] = evaluarAjusteAsesor(tipoPorAsesor[id], mesActualISO(), filasPorAsesor[id]); });
   if(cfg){
     Object.entries(puntosPorAsesor).forEach(([id,pts])=>{
-      const aj = evaluarAjusteAsesor(tipoPorAsesor[id], mesActualISO(), filasPorAsesor[id]);
-      costoAsesores += calcBonoAsesor(pts, cfg, aj).bono;
+      costoAsesores += calcBonoAsesor(pts, cfg, ajRent[id]).bono;
     });
   }
+  // Leads de oficina aliada terminados por un asesor: la oficina aliada se lleva la mitad de lo que sobra
+  desembolsos.filter(esLeadAliado).forEach(c=>{
+    const rol = c.perfiles?.rol, vp = cfg ? cfg.valor_punto : 0;
+    const ct = rol==='asesor' ? comisionCreditoAsesor(c, ajRent[c.titular_id], vp) : (rol==='coordinador' ? (+c.puntos_calculados||0)*vp : ((rol==='analista' && analistaPropioCuenta(c)) ? (+c.puntos_calculados||0) : 0));
+    costoOficinaAliada += repartoLeadAliado(c, ct).aliado;
+  });
   const { comisionTotal: costoAnalistaEquipo } = await calcularComisionEquipoAnalista(null); // null = todos los asesores
   const costoTotal = costoAsesores + costoAnalistaPropios + costoAnalistaEquipo + costoOficinaAliada + costoCoordinadorRent;
   const margenGlobal = ingresoTotal - costoTotal;
@@ -1429,7 +1438,7 @@ async function renderConsolidado(){
     const rol = c.perfiles?.rol, des = c.estado==='desembolsado';
     const proy = des ? '' : ' <span style="color:var(--muted);font-weight:400;font-size:11px">(proy.)</span>';
     return `<tr onclick="abrirCredito('${c.id}')">
-      <td><div class="cc-nom">${esc(c.cliente||'Sin nombre')}</div><div class="cc-sub">CC ${esc(c.cedula_cliente||'—')}${c.tramo ? ` <span class="rol-chip ${c.tramo==='cartera'?'asesor':'oficina_aliada'}">${c.tramo==='cartera'?'Parte cartera':'Parte excedente'}</span>` : ''}</div></td>
+      <td><div class="cc-nom">${esc(c.cliente||'Sin nombre')}</div><div class="cc-sub">CC ${esc(c.cedula_cliente||'—')}${c.aliado_id ? ` <span class="rol-chip oficina_aliada">Lead aliado</span>` : ''}${c.tramo ? ` <span class="rol-chip ${c.tramo==='cartera'?'asesor':'oficina_aliada'}">${c.tramo==='cartera'?'Parte cartera':'Parte excedente'}</span>` : ''}</div></td>
       <td><div class="cc-nom" style="font-size:13px">${esc(c.perfiles?.nombre||'—')}<span class="rol-chip ${rol||''}">${esc(ETIQUETA_ROL_CONS[rol]||rol||'—')}</span></div>${c.gestion?.nombre ? `<div class="cc-sub">Gestionó ${esc(c.gestion.nombre)}</div>` : ''}</td>
       <td><div class="cc-nom" style="font-size:13px">${esc(c.entidades?.nombre||'—')}</div><div class="cc-sub">${c.origen ? esc(NOMBRES_ORIGEN[c.origen]||c.origen) : '—'}</div></td>
       <td style="text-align:right;font-weight:700">${fmtMoney(parseMonto(c.monto))}</td>
@@ -1462,6 +1471,8 @@ async function abrirCredito(id){
     .map(p=>`<option value="${p.id}" ${p.id===c.titular_id?'selected':''}>${p.nombre} · ${ETIQUETA_ROL_CONS[p.rol]||p.rol}${p.activo?'':' (inactivo)'}</option>`).join('');
   document.getElementById('cmGestion').innerHTML = '<option value="">Sin analista</option>' + CONS_PERFILES.filter(p=>p.rol==='analista' && (p.activo || p.id===c.analista_gestion_id))
     .map(p=>`<option value="${p.id}" ${p.id===c.analista_gestion_id?'selected':''}>${p.nombre}</option>`).join('');
+  document.getElementById('cmAliado').innerHTML = '<option value="">No, es un crédito normal</option>' + CONS_PERFILES.filter(p=>p.rol==='oficina_aliada' && (p.activo || p.id===c.aliado_id))
+    .map(p=>`<option value="${p.id}" ${p.id===c.aliado_id?'selected':''}>${p.nombre}</option>`).join('');
   document.getElementById('cmEstado').value = c.estado;
   document.getElementById('cmFRad').value = c.fecha_radicado || '';
   document.getElementById('cmFDes').value = c.fecha_desembolso || '';
@@ -1529,6 +1540,9 @@ async function cmGuardar(){
     analista_gestion_id: document.getElementById('cmGestion').value || null,
     fecha_radicado: fRad,
   };
+  const aliadoSel = document.getElementById('cmAliado').value || null;
+  if(aliadoSel && aliadoSel === comunes.titular_id){ alert('La oficina aliada del lead no puede ser la misma titular del crédito.'); return; }
+  if(aliadoSel || ('aliado_id' in c)) comunes.aliado_id = aliadoSel;   // sin el SQL 48 la columna no existe
   const validaFecha = (f, etiqueta)=>{
     if(!f) return true;
     if(fRad && f < fRad){ alert('La fecha de desembolso de '+etiqueta+' no puede ser anterior a la de radicación.'); return false; }
@@ -1693,6 +1707,19 @@ async function calcularCierreMes(mesISO){
     nombrePorId[a.id] = nombrePorId[a.id] || a.nombre;
     rolPorId[a.id] = rolPorId[a.id] || 'analista';
   }
+  // Leads de oficina aliada terminados por un asesor (SQL 48): mitad de lo que sobra para la oficina aliada
+  const aliadoPorCredito = {};
+  desembolsos.filter(esLeadAliado).forEach(c=>{
+    const rol = c.perfiles?.rol, vp = cfg ? cfg.valor_punto : 0;
+    const ct = rol==='asesor' ? comisionCreditoAsesor(c, ajustePorAsesor[c.titular_id], vp) : (rol==='coordinador' ? (+c.puntos_calculados||0)*vp : ((rol==='analista' && analistaPropioCuenta(c)) ? (+c.puntos_calculados||0) : 0));
+    const v = repartoLeadAliado(c, ct).aliado;
+    aliadoPorCredito[c.id] = v;
+    costoOficinaAliada += v;
+    pesosPropiosPorId[c.aliado_id] = (pesosPropiosPorId[c.aliado_id]||0) + v;
+    const pa = (perfilesTodos||[]).find(p=>p.id===c.aliado_id);
+    nombrePorId[c.aliado_id] = nombrePorId[c.aliado_id] || (pa ? pa.nombre : 'Oficina aliada');
+    rolPorId[c.aliado_id] = 'oficina_aliada';
+  });
 
   // Aceleradores otorgados para este mes: salen de la caja de
   // Credixpertos igual que cualquier comisión, así que cuentan como
@@ -1734,9 +1761,11 @@ async function calcularCierreMes(mesISO){
     else if(rol==='oficina_aliada' || (rol==='analista' && analistaPropioCuenta(c))) comisionTitular = (+c.puntos_calculados||0);
     else if(rol==='coordinador') comisionTitular = (+c.puntos_calculados||0) * (valorPunto||0);
     // admin (producción propia): 0 — ya cubierto por el default.
+    const vAli = aliadoPorCredito[c.id] || 0;
+    comisionTitular += vAli;
     return {
       cliente: c.cliente || '—',
-      titular: c.perfiles?.nombre || '—',
+      titular: (c.perfiles?.nombre || '—') + (aliadoPorCredito[c.id] !== undefined ? ' + ' + (nombrePorId[c.aliado_id]||'oficina aliada') + ' (lead aliado)' : ''),
       rol: etiquetaRol[rol] || rol || '—',
       entidad: c.entidades?.nombre || '—',
       monto: parseMonto(c.monto),
@@ -2106,7 +2135,20 @@ async function generarLiquidacion(){
     if(det) cols.push(['Comisión de la entidad','totalEntidad','$'],['%','pct','%']);
     cols.push(['Valor a liquidar','valor','$'], ['Pago','__pago','pago']);
     LIQ.secciones.push({ titulo:'Créditos desembolsados', cols, filas, sumar:['monto','totalEntidad','valor'] });
-    LIQ.total = filas.reduce((s,f)=>s+f.valor,0);
+    const totalPropios = filas.reduce((s,f)=>s+f.valor,0);
+    // Leads de su campaña que terminó y radicó un asesor de Credixpertos (SQL 48)
+    const leads = await creditosLeadAliado(persona, mes);
+    const filasL = leads.map(c=>Object.assign(base(c), { asesor: c.perfiles?.nombre || '—', totalEntidad: c.reparto.ingreso, pagoAsesor: c.reparto.titular, valor: c.reparto.aliado }));
+    if(filasL.length){
+      const colsL = [['Cliente','cliente'],['Cédula','cedula'],['Entidad','entidad'],['Asesor que lo terminó','asesor'],['Monto','monto','$'],['Fecha desembolso','fecha']];
+      if(det) colsL.push(['Comisión de la entidad','totalEntidad','$'],['Pago del asesor','pagoAsesor','$']);
+      colsL.push(['Valor a liquidar (50% de lo que sobra)','valor','$'], ['Pago','__pago','pago']);
+      LIQ.secciones.push({ titulo:'Leads de su campaña terminados por un asesor de Credixpertos', cols:colsL, filas:filasL, sumar:['monto','totalEntidad','pagoAsesor','valor'] });
+      LIQ.notas.push('Leads de su campaña que terminó y radicó un asesor de Credixpertos: de la comisión de la entidad se descuenta lo que se le paga al asesor (si cumple sus pisos) y lo que sobra se reparte mitad para la oficina aliada y mitad para Credixpertos.');
+    }
+    const totalLeads = filasL.reduce((s,f)=>s+f.valor,0);
+    LIQ.total = totalPropios + totalLeads;
+    if(filasL.length){ LIQ.resumen.push(['Créditos propios', totalPropios]); LIQ.resumen.push(['Leads terminados por un asesor', totalLeads]); }
     LIQ.resumen.push(['Total a liquidar', LIQ.total]);
 
   } else if(tipo==='analista'){
