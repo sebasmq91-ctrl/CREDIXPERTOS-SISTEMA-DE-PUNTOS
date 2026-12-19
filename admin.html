@@ -393,7 +393,8 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
           <option value="planta">Asesor contratado</option>
           <option value="free">Asesor free</option>
           <option value="analista">Analista</option>
-          <option value="coordinador">Coordinador</option></select></div>
+          <option value="coordinador">Coordinador</option>
+          <option value="cobro_intermediario">Cobro a intermediario (lo que nos pagan)</option></select></div>
         <div><label>Persona</label><select id="liqPersona" onchange="generarLiquidacion()"></select></div>
         <div><label>Mes</label><input type="month" id="liqMes" onchange="generarLiquidacion()"></div>
         <div class="row-actions" style="margin-top:0">
@@ -402,6 +403,8 @@ label{display:block;font-size:10.5px;font-weight:700;color:var(--muted);text-tra
         </div>
       </div>
       <div id="liqDetalleBox" style="margin-top:10px"><label style="text-transform:none;font-size:12px;display:flex;gap:8px;align-items:center"><input type="checkbox" id="liqDetalle" style="width:auto" onchange="generarLiquidacion()"> Mostrar comisión total de la entidad y %</label></div>
+      <div id="liqEntBox" style="margin-top:10px;display:none"><label style="text-transform:none;font-size:12px">Entidades que se le cobran a este intermediario (todo lo desembolsado en ellas, sin importar quién lo trabajó)</label>
+        <div id="liqEntLista" style="display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px"></div></div>
       <div id="liqResumen" style="margin-top:14px"></div>
       <div id="liqPagos" style="margin-top:14px"></div>
       <div id="liqTabla" style="margin-top:8px"></div>
@@ -1518,7 +1521,13 @@ function cmCCVisible(){
 function cmCCCambio(){
   const on = cmCCActivo();
   document.getElementById('cmCCCampos').style.display = on ? '' : 'none';
-  document.getElementById('cmMonto').readOnly = on;
+  const mInp = document.getElementById('cmMonto');
+  mInp.readOnly = on;
+  mInp.style.background = on ? '#F3F5F7' : ''; mInp.style.color = on ? '#6B7A89' : '';
+  mInp.title = on ? 'Es la suma de la cartera y el excedente. Cambia esos dos montos abajo.' : '';
+  let ayuda = document.getElementById('cmMontoAyuda');
+  if(!ayuda){ ayuda = document.createElement('div'); ayuda.id = 'cmMontoAyuda'; ayuda.style.cssText = 'font-size:11.5px;color:var(--muted);margin-top:4px'; mInp.insertAdjacentElement('afterend', ayuda); }
+  ayuda.textContent = on ? 'Suma automática de la cartera y el excedente: cámbialos abajo.' : '';
   document.getElementById('cmEstado').disabled = on;
   cmEstadoCambio();
   if(on) cmCCSuma();
@@ -2089,7 +2098,7 @@ function nombreMesLiq(mesISO){
   const n = new Date(y, m-1, 1).toLocaleDateString('es-CO', { month:'long', year:'numeric' });
   return n.charAt(0).toUpperCase() + n.slice(1);
 }
-const LIQ_TIPOS = { oficina_aliada:'Oficina aliada / freelance', call_center:'Asesor call center', planta:'Asesor contratado', free:'Asesor free', analista:'Analista', coordinador:'Coordinador' };
+const LIQ_TIPOS = { oficina_aliada:'Oficina aliada / freelance', call_center:'Asesor call center', planta:'Asesor contratado', free:'Asesor free', analista:'Analista', coordinador:'Coordinador', cobro_intermediario:'Cobro a intermediario' };
 async function abrirLiquidacion(){
   ccaCargar();
   if(!LIQ_CARGADO){
@@ -2104,13 +2113,35 @@ async function abrirLiquidacion(){
 }
 function liqLlenarPersonas(){
   const tipo = document.getElementById('liqTipo').value;
-  const lista = LIQ_PERFILES.filter(p=> tipo==='oficina_aliada' ? p.rol==='oficina_aliada'
+  const lista = LIQ_PERFILES.filter(p=> (tipo==='oficina_aliada' || tipo==='cobro_intermediario') ? p.rol==='oficina_aliada'
     : tipo==='analista' ? p.rol==='analista'
     : tipo==='coordinador' ? p.rol==='coordinador'
     : (p.rol==='asesor' && (p.tipo_asesor||'free')===tipo));
   lista.sort((x,y)=> (y.activo!==false) - (x.activo!==false) || x.nombre.localeCompare(y.nombre));
   document.getElementById('liqPersona').innerHTML = lista.map(o=>`<option value="${o.id}">${escLiq(o.nombre)}${o.activo===false?' (inactivo)':''}</option>`).join('') || '<option value="">Nadie con este tipo</option>';
   document.getElementById('liqDetalleBox').style.display = tipo==='oficina_aliada' ? '' : 'none';
+  document.getElementById('liqEntBox').style.display = tipo==='cobro_intermediario' ? '' : 'none';
+}
+/* ---------- Cobro a intermediario ----------
+   Para aliados que tienen los códigos directos con las entidades (ej. Expertos Medellín con Banco Popular,
+   Pichincha y Bogotá): nosotros radicamos por ellos y ELLOS nos pagan lo de la tabla de entidades (entidad_paga).
+   Se cobra todo lo desembolsado en el mes en esas entidades, sin importar quién lo trabajó.
+   Las entidades escogidas se recuerdan por intermediario en este navegador. */
+function liqEntGuardadas(perfilId){
+  try{ const v = JSON.parse(localStorage.getItem('cobroEnt_' + perfilId) || 'null'); if(Array.isArray(v)) return v; }catch(e){}
+  const nom = (LIQ_PERFILES.find(p=>p.id===perfilId)||{}).nombre || '';
+  if(/expertos/i.test(nom)) return ENTIDADES.filter(e=>/popular|pichincha|bogot/i.test(e.nombre)).map(e=>e.id);
+  return [];
+}
+function liqEntPintar(perfilId){
+  const sel = new Set(liqEntGuardadas(perfilId));
+  document.getElementById('liqEntLista').innerHTML = ENTIDADES.map(e=>`<label style="text-transform:none;font-size:13px;font-weight:600;display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" style="width:auto" value="${e.id}" ${sel.has(e.id)?'checked':''} onchange="liqEntCambio()"> ${escLiq(e.nombre)}</label>`).join('');
+}
+function liqEntCambio(){
+  const persona = document.getElementById('liqPersona').value; if(!persona) return;
+  const ids = Array.from(document.querySelectorAll('#liqEntLista input:checked')).map(x=>x.value);
+  try{ localStorage.setItem('cobroEnt_' + persona, JSON.stringify(ids)); }catch(e){}
+  generarLiquidacion();
 }
 async function liqCambiarTipo(){ liqLlenarPersonas(); await generarLiquidacion(); }
 async function generarLiquidacion(){
@@ -2126,6 +2157,29 @@ async function generarLiquidacion(){
   const desembolsadosDe = async (q)=>{ const { data } = await q.eq('estado','desembolsado').gte('fecha_desembolso', mes+'-01').lt('fecha_desembolso', primerDiaMesSiguiente(mes)).order('fecha_desembolso'); return data || []; };
   const base = c=>({ id:c.id, cliente:c.cliente||'', cedula:c.cedula_cliente||'', entidad:c.entidades?.nombre||'', origen:NOMBRES_ORIGEN[c.origen]||c.origen||'', monto:parseMonto(c.monto), fecha:c.fecha_desembolso||'' });
 
+  if(tipo==='cobro_intermediario'){
+    liqEntPintar(persona);
+    const ents = liqEntGuardadas(persona);
+    const selC = sel.replace('entidades:', 'perfiles:titular_id(nombre), entidades:');
+    if(!ents.length){ LIQ.notas.push('Escoge arriba las entidades que se le cobran a este intermediario.'); }
+    const data = ents.length ? await desembolsadosDe(supabase.from('creditos').select(selC).in('entidad_id', ents)) : [];
+    const fila = c=>{ const tarifa = +c.entidades?.entidad_paga || 0; return Object.assign(base(c), { titular: c.perfiles?.nombre || '—', tarifa, valor: millonesExactos(c.monto) * tarifa }); };
+    const filas = data.map(fila);
+    LIQ.secciones.push({ titulo:'Créditos desembolsados en el mes', cols:[['Cliente','cliente'],['Cédula','cedula'],['Entidad','entidad'],['Trabajado por','titular'],['Monto','monto','$'],['Fecha desembolso','fecha'],['Valor por millón','tarifa','$'],['Valor a cobrar','valor','$']], filas, sumar:['monto','valor'] });
+    if(ents.length){
+      const { data: pend } = await supabase.from('creditos').select(selC).in('entidad_id', ents).eq('estado','radicado').order('fecha_radicado');
+      const filasP = (pend||[]).map(c=>Object.assign(fila(c), { fecha: c.fecha_radicado || '' }));
+      if(filasP.length) LIQ.secciones.push({ titulo:'Radicados pendientes de desembolso (se cobran cuando desembolsen, no suman al total)', cols:[['Cliente','cliente'],['Cédula','cedula'],['Entidad','entidad'],['Trabajado por','titular'],['Monto','monto','$'],['Fecha radicado','fecha'],['Valor por millón','tarifa','$'],['Valor estimado','valor','$']], filas:filasP, sumar:['monto','valor'] });
+    }
+    LIQ.total = filas.reduce((x,f)=>x+f.valor,0);
+    const porEnt = {}; filas.forEach(f=>{ porEnt[f.entidad] = (porEnt[f.entidad]||0) + f.valor; });
+    Object.keys(porEnt).sort().forEach(k=>LIQ.resumen.push([k, porEnt[k]]));
+    LIQ.resumen.push(['Total a cobrar', LIQ.total]);
+    LIQ.notas.push('Se cobra lo desembolsado en el mes en las entidades escogidas, al valor por millón de la tabla de entidades.');
+    await liqCargarPagos();
+    renderLiquidacion();
+    return;
+  }
   if(tipo==='oficina_aliada'){
     const data = await desembolsadosDe(supabase.from('creditos').select(sel).eq('titular_id', persona));
     const det = document.getElementById('liqDetalle').checked;
@@ -2335,7 +2389,7 @@ function liqTablaHTML(sec, pdf){
 }
 function liqResumenHTML(pdf){
   if(!LIQ.resumen.length) return '';
-  return '<table style="max-width:560px"><tbody>' + LIQ.resumen.filter(r=>!(pdf && r[3]==='interno')).map(([t,v,k])=>`<tr${t==='Total a liquidar'?' style="font-weight:800;background:#FDF3D8"':''}><td>${escLiq(t)}</td><td style="text-align:right">${k==='n' ? String(v).replace('.',',') : fmtMoney(v||0)}</td></tr>`).join('') + '</tbody></table>';
+  return '<table style="max-width:560px"><tbody>' + LIQ.resumen.filter(r=>!(pdf && r[3]==='interno')).map(([t,v,k])=>`<tr${(t==='Total a liquidar'||t==='Total a cobrar')?' style="font-weight:800;background:#FDF3D8"':''}><td>${escLiq(t)}</td><td style="text-align:right">${k==='n' ? String(v).replace('.',',') : fmtMoney(v||0)}</td></tr>`).join('') + '</tbody></table>';
 }
 function liqCuerpoHTML(pdf){
   // En el PDF la tabla va sin barra de desplazamiento, para que no se corte ninguna columna
@@ -2348,14 +2402,16 @@ function renderLiquidacion(){
   document.getElementById('liqTabla').innerHTML = LIQ.persona ? liqCuerpoHTML() : '<p class="sub">No hay personas de este tipo.</p>';
   if(LIQ.persona){
     nota.style.display = '';
-    nota.innerHTML = '<b style="display:inline">Total a liquidar a ' + escLiq(LIQ.nombre) + ' (' + LIQ_TIPOS[LIQ.tipo] + ') en ' + nombreMesLiq(LIQ.mes) + ': ' + fmtMoney(LIQ.total) + '</b>. Solo incluye créditos desembolsados dentro de ese mes.' + LIQ.notas.map(n=>'<br>' + escLiq(n)).join('');
+    if(LIQ.tipo==='cobro_intermediario') nota.innerHTML = '<b style="display:inline">Total a cobrarle a ' + escLiq(LIQ.nombre) + ' en ' + nombreMesLiq(LIQ.mes) + ': ' + fmtMoney(LIQ.total) + '</b>.' + LIQ.notas.map(n=>'<br>' + escLiq(n)).join('');
+    else nota.innerHTML = '<b style="display:inline">Total a liquidar a ' + escLiq(LIQ.nombre) + ' (' + LIQ_TIPOS[LIQ.tipo] + ') en ' + nombreMesLiq(LIQ.mes) + ': ' + fmtMoney(LIQ.total) + '</b>. Solo incluye créditos desembolsados dentro de ese mes.' + LIQ.notas.map(n=>'<br>' + escLiq(n)).join('');
   } else nota.style.display = 'none';
 }
 function descargarLiquidacionCSV(){
   if(!LIQ.persona){ alert('Escoge una persona.'); return; }
   const q = v => '"' + String(v).replace(/"/g,'""') + '"';
   const val = (c,f)=>{ if(c[2]==='pago'){ const p = liqPagoDe(f.id); return q(p ? 'Pagado ' + p.fecha_pago : 'Pendiente'); } const v = f[c[1]]; return (c[2]==='$') ? Math.round(+v||0) : (c[2]==='n'||c[2]==='%') ? String(v??0).replace('.',',') : q(v??''); };
-  const L = [[q('Liquidación - ' + LIQ.nombre), q(LIQ_TIPOS[LIQ.tipo]), q(nombreMesLiq(LIQ.mes))].join(';'), ''];
+  const esCobro = LIQ.tipo==='cobro_intermediario';
+  const L = [[q((esCobro ? 'Cuenta de cobro - ' : 'Liquidación - ') + LIQ.nombre), q(LIQ_TIPOS[LIQ.tipo]), q(nombreMesLiq(LIQ.mes))].join(';'), ''];
   LIQ.resumen.filter(r=>r[3]!=='interno').forEach(([t,v,k])=>L.push([q(t), k==='n' ? String(v).replace('.',',') : Math.round(+v||0)].join(';')));
   LIQ.notas.forEach(n=>L.push(q(n)));
   LIQ.secciones.forEach(s=>{
@@ -2363,16 +2419,17 @@ function descargarLiquidacionCSV(){
     s.filas.forEach(f=>L.push(s.cols.map(c=>val(c,f)).join(';')));
   });
   if((LIQ.pagos||[]).length){ L.push(''); L.push(q('Pagos realizados')); L.push([q('Fecha de pago'),q('Valor'),q('Nota')].join(';')); LIQ.pagos.forEach(p=>L.push([q(p.fecha_pago), Math.round(+p.monto||0), q(p.nota||'')].join(';'))); L.push([q('Estado'), q(liqEstadoPago().txt)].join(';')); }
-  L.push(''); L.push(q('Declaración para efectos tributarios')); LIQ_NOTA_TRIBUTARIA.forEach(t=>L.push(q(t)));
+  if(!esCobro){ L.push(''); L.push(q('Declaración para efectos tributarios')); LIQ_NOTA_TRIBUTARIA.forEach(t=>L.push(q(t))); }
   const blob = new Blob(['﻿' + L.join('\r\n')], { type:'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'liquidacion_' + LIQ.nombre.replace(/[^A-Za-z0-9]+/g,'_') + '_' + LIQ.mes + '.csv';
+  a.download = (esCobro ? 'cobro_' : 'liquidacion_') + LIQ.nombre.replace(/[^A-Za-z0-9]+/g,'_') + '_' + LIQ.mes + '.csv';
   document.body.appendChild(a); a.click(); a.remove();
 }
 const LIQ_NOTA_TRIBUTARIA = ['Manifiesto bajo la gravedad de juramento que los ingresos cobrados en el presente documento corresponden a rentas de trabajo por concepto de comisiones, derivadas de la prestación de servicios personales desarrollados de manera independiente. Asimismo, certifico que no tomaré costos ni deducciones asociados a estos ingresos en mi declaración del impuesto sobre la renta.', 'En consecuencia, solicito que la retención en la fuente a título de renta se determine aplicando la tabla progresiva del artículo 383 del Estatuto Tributario, conforme a lo establecido en su parágrafo 2.'];
 const LIQ_NOTA_TRIBUTARIA_HTML = '<div style="margin-top:22px;border:1px solid #E2D9CF;border-radius:8px;padding:12px 16px;font-size:11.5px;line-height:1.5;text-align:justify"><div style="font-size:10.5px;font-weight:700;letter-spacing:1px;margin-bottom:6px">DECLARACIÓN PARA EFECTOS TRIBUTARIOS</div>' + LIQ_NOTA_TRIBUTARIA.map(t=>'<p style="margin:0 0 6px">' + t + '</p>').join('') + '</div>' +
   '<div style="display:flex;gap:40px;margin-top:20px;font-size:12px;align-items:flex-end"><div style="flex:1;text-align:center;border-top:1px solid #16293A;padding-top:6px">' + 'Firma de quien cobra' + '</div><div style="flex:1;text-align:center"><img src="' + new URL('firma-gerente.png', location.href).href + '" alt="" style="height:62px;display:block;margin:0 auto -6px"><div style="border-top:1px solid #16293A;padding-top:6px">Sebastián Molina Quintero<br><span style="color:#6B7A89">Gerente comercial</span></div></div></div>';
+const LIQ_FIRMA_COBRO_HTML = '<div style="display:flex;gap:40px;margin-top:40px;font-size:12px;align-items:flex-end"><div style="flex:1;text-align:center"><img src="' + new URL('firma-gerente.png', location.href).href + '" alt="" style="height:62px;display:block;margin:0 auto -6px"><div style="border-top:1px solid #16293A;padding-top:6px">Sebastián Molina Quintero<br><span style="color:#6B7A89">Gerente comercial · Credixpertos S.A.S.</span></div></div><div style="flex:1;text-align:center;border-top:1px solid #16293A;padding-top:6px">Recibido por</div></div>';
 function liqPagosPDF(){
   if(!(LIQ.pagos||[]).length) return '<div class="nota">Estado: pendiente de pago.</div>';
   const e = liqEstadoPago();
@@ -2389,9 +2446,13 @@ function imprimirLiquidacion(){
     'table{width:100%;border-collapse:collapse;font-size:11px;table-layout:auto}th{background:#16293A;color:#fff;text-align:left;padding:6px;font-size:10px}td{padding:6px;border-bottom:1px solid #E6EAEE}' +'@media print{th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
     '.tot{margin-top:18px;font-size:15px;font-weight:700}.nota{font-size:11.5px;color:#4A5865;margin-top:6px}img{height:34px;margin-bottom:12px;display:block}</style></head><body>' +
     '<img src="logo-credixpertos.png" alt="Credixpertos">' +
-    '<h1>Liquidación: ' + escLiq(LIQ.nombre) + '</h1><h2>' + LIQ_TIPOS[LIQ.tipo] + ' · ' + nombreMesLiq(LIQ.mes) + ' · créditos desembolsados en el mes</h2>' +
-    liqResumenHTML(true) + LIQ.notas.map(n=>'<div class="nota">' + escLiq(n) + '</div>').join('') + liqCuerpoHTML(true) +
-    '<div class="tot">Total a liquidar: ' + fmtMoney(LIQ.total) + '</div>' + liqPagosPDF() + LIQ_NOTA_TRIBUTARIA_HTML +
+    (LIQ.tipo==='cobro_intermediario'
+      ? '<h1>Cuenta de cobro: ' + escLiq(LIQ.nombre) + '</h1><h2>Credixpertos S.A.S. · NIT 901.862.842-1 · ' + nombreMesLiq(LIQ.mes) + ' · créditos desembolsados en el mes</h2>' +
+        liqResumenHTML(true) + LIQ.notas.map(n=>'<div class="nota">' + escLiq(n) + '</div>').join('') + liqCuerpoHTML(true) +
+        '<div class="tot">Total a cobrar: ' + fmtMoney(LIQ.total) + '</div>' + LIQ_FIRMA_COBRO_HTML
+      : '<h1>Liquidación: ' + escLiq(LIQ.nombre) + '</h1><h2>' + LIQ_TIPOS[LIQ.tipo] + ' · ' + nombreMesLiq(LIQ.mes) + ' · créditos desembolsados en el mes</h2>' +
+        liqResumenHTML(true) + LIQ.notas.map(n=>'<div class="nota">' + escLiq(n) + '</div>').join('') + liqCuerpoHTML(true) +
+        '<div class="tot">Total a liquidar: ' + fmtMoney(LIQ.total) + '</div>' + liqPagosPDF() + LIQ_NOTA_TRIBUTARIA_HTML) +
     '</body></html>');
   w.document.close();
   w.focus();
