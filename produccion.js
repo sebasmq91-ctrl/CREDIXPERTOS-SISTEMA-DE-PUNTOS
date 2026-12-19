@@ -73,6 +73,8 @@ function pdEtiqueta(vista, r){
   .sla-res{border-top:1px solid var(--border);} .sla-res summary{cursor:pointer;padding:9px 14px;font-size:12px;font-weight:700;color:#1F9254;background:#F3FBF6;list-style:none;} .sla-res summary::-webkit-details-marker{display:none;}
   .sla-barra{height:7px;background:#E6EAEE;border-radius:99px;overflow:hidden;margin-top:4px;} .sla-barra i{display:block;height:100%;border-radius:99px;}
   @media(max-width:760px){.sla-fila{grid-template-columns:1fr 1fr;}}
+  .pd-nota-g{border-left-color:#C99A2E !important;background:#FFF8E6 !important;} .pd-nota-g b{color:#8A6D23 !important;} .pd-nota-g.nueva{background:#FFEFC7 !important;box-shadow:0 0 0 2px #F1C95B inset;}
+  .sla-fila.nota-nueva{background:#FFFBF0;} .pd-alerta-nota{background:#FFF4D6;border:1px solid #F1C95B;border-radius:12px;padding:12px 16px;margin-bottom:14px;font-weight:700;color:#6B4F0E;}
   .sla-fila.clic{cursor:pointer;transition:background .12s;} .sla-fila.clic:hover{background:#F2F8FA;}
   .pdf-modal{max-width:780px !important;} .pdf-cab{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;}
   .pdf-x{border:0;background:#EEF2F5;border-radius:10px;width:34px;height:34px;font-size:18px;cursor:pointer;font-family:inherit;}
@@ -168,7 +170,7 @@ async function pdCargarSla(){
   const d0 = new Date(a.getFullYear(), a.getMonth(), a.getDate(), 0,0,0), d1 = new Date(b.getFullYear(), b.getMonth(), b.getDate()+1, 0,0,0);
   const rP = await supabase.from('produccion_diaria').select('*').in('resultado',['radicado','perdido']).gte('resuelto_en', d0.toISOString()).lt('resuelto_en', d1.toISOString()).limit(2000);
   PD.resPer = rP.error ? [] : (rP.data || []);
-  await Promise.all([pdCargarEventos(PD.pend.concat(PD.resHoy, PD.resPer)), pdCargarEntidadesNom()]);
+  await Promise.all([pdCargarEventos(PD.pend.concat(PD.resHoy, PD.resPer)), pdCargarEntidadesNom(), pdCargarNotas(PD.pend.concat(PD.resHoy))]);
 }
 // Radicados del período: los resueltos como radicado en el período (cualquiera sea su fecha de envío) + los de fuera de consulta
 function pdRadPeriodo(id){ return (PD.ext||[]).filter(e=> id===undefined || (e.analista_id||null)===id).length; }
@@ -259,6 +261,49 @@ async function pdCargarEventos(filas){
     (data||[]).forEach(e=>{ (PD.ev[e.produccion_id] = PD.ev[e.produccion_id] || []).push(e); });
   }
 }
+// Notas del admin / coordinador para la analista (SQL 47)
+PD.notas = {};
+async function pdCargarNotas(filas){
+  PD.notas = {};
+  const ids = [...new Set((filas||[]).map(r=>r.id))];
+  for(let i=0;i<ids.length;i+=120){
+    const { data, error } = await supabase.from('produccion_notas').select('*').in('produccion_id', ids.slice(i,i+120)).order('creado_en');
+    if(error){ PD.notasOff = true; return; }
+    PD.notasOff = false;
+    (data||[]).forEach(n=>{ (PD.notas[n.produccion_id] = PD.notas[n.produccion_id] || []).push(n); });
+  }
+}
+function pdNotasSinVer(id){ return (PD.notas[id]||[]).filter(n=>!n.leida_en); }
+function pdHoraCorta(t){ return new Date(t).toLocaleString('es-CO', { day:'2-digit', month:'short', hour:'numeric', minute:'2-digit' }); }
+// Bloque de notas debajo de cada cliente
+function pdNotasFilaHTML(r, editable){
+  const ns = PD.notas[r.id] || []; if(!ns.length) return '';
+  if(!editable){   // admin / coordinador: la última nota y si ya la vio
+    const n = ns[ns.length-1];
+    const est = n.respuesta ? `respondió: ${pdEsc(n.respuesta)}` : (n.leida_en ? 'vista ' + pdEsc(pdHoraCorta(n.leida_en)) : '<b style="color:#991B1B;display:inline">sin ver</b>');
+    return `<div class="sla-nota pd-nota-g"><b>Nota de ${pdEsc(n.autor_nombre||'Admin')}${ns.length>1?' ('+ns.length+')':''}</b>${pdEsc(n.texto)} · ${est}</div>`;
+  }
+  return ns.map(n=>{
+    const nueva = !n.leida_en;
+    return `<div class="sla-nota pd-nota-g ${nueva?'nueva':''}"><b>${nueva?'Nota nueva de ':'Nota de '}${pdEsc(n.autor_nombre||'Admin')} · ${pdEsc(pdHoraCorta(n.creado_en))}</b>${pdEsc(n.texto)}
+      ${n.respuesta ? `<div style="margin-top:4px"><b style="display:inline">Tu respuesta:</b> ${pdEsc(n.respuesta)}</div>` : `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+        ${nueva ? `<button class="btn btn-ghost" style="padding:5px 12px" onclick="paNotaVisto(${n.id})">Visto</button>` : ''}
+        <input type="text" id="paResp_${n.id}" style="flex:1;min-width:200px" placeholder="Responder (opcional)">
+        <button class="btn btn-primary" style="padding:5px 12px" onclick="paNotaResponder(${n.id})">Responder</button></div>`}</div>`;
+  }).join('');
+}
+async function paNotaVisto(nid){
+  const { error } = await supabase.rpc('produccion_nota_visto', { p_id:nid });
+  if(error){ alert('No se pudo marcar: ' + error.message); return; }
+  await paCargar(); paRender();
+}
+async function paNotaResponder(nid){
+  const el = document.getElementById('paResp_' + nid), t = (el && el.value || '').trim();
+  if(!t){ alert('Escribe la respuesta.'); return; }
+  const { error } = await supabase.rpc('produccion_nota_responder', { p_id:nid, p_texto:t });
+  if(error){ alert('No se pudo enviar: ' + error.message); return; }
+  await paCargar(); paRender();
+}
 async function pdCargarEntidadesNom(){
   if(Object.keys(PD.entNom).length) return;
   const { data } = await supabase.from('entidades').select('id,nombre');
@@ -327,12 +372,13 @@ function pdSlaFilaHTML(r, ahora, nombreAsesor, editable){
   const espera = (r.resultado === 'en_consulta' && r.gestion === 'en_espera')
     ? `<div class="sla-nota" style="border-left-color:#7C5CC4;background:#F5F1FC"><b style="color:#5B3FA0">En espera · ${pdEsc((PD_ESPERA[r.espera_tipo]||{}).t||'')}</b>${pdEsc(r.espera_motivo||'')}${r.espera_entidad_id && PD.entNom[r.espera_entidad_id] ? ' · ' + pdEsc(PD.entNom[r.espera_entidad_id]) : ''}${r.espera_nota ? ' · ' + pdEsc(r.espera_nota) : ''}${T.esperaActual ? ' · lleva ' + pdDuracion(T.esperaActual.h) : ''}${r.espera_fecha ? ' · respuesta esperada ' + pdEsc(pdDia(r.espera_fecha)) : ''}</div>`
     : '';
-  return `<div class="sla-fila ${i.espera ? 'espera' : (i.venc && r.resultado==='en_consulta' ? 'vencido' : (i.rez ? 'rezagado' : ''))}${editable ? '' : ' clic'}"${editable ? '' : ` onclick="pdFicha('${r.id}')" title="Clic para ver la ficha del cliente"`}>
+  return `<div class="sla-fila ${i.espera ? 'espera' : (i.venc && r.resultado==='en_consulta' ? 'vencido' : (i.rez ? 'rezagado' : ''))}${editable ? '' : ' clic'}${pdNotasSinVer(r.id).length ? ' nota-nueva' : ''}"${editable ? '' : ` onclick="pdFicha('${r.id}')" title="Clic para ver la ficha del cliente"`}>
     <div><div class="n">${pdEsc(r.cliente||'Sin nombre')}</div><div class="s">${pdCodigoHTML(r)}${r.cedula?' · '+pdEsc(r.cedula):''}</div></div>
     <div class="s">Asesor: ${pdEsc(nombreAsesor(r.asesor_id))}<br>Enviado ${pdEsc(pdDia(r.fecha))}</div>
     <div><span class="sla-pill ${est[0]}">${est[1]}</span></div>
     <div>${marca}<div class="s" style="margin-top:3px">${tiempo}</div><div class="sla-barra"><i style="width:${i.pct}%;background:${i.espera ? '#7C5CC4' : color}"></i></div></div>
     ${espera}
+    ${pdNotasFilaHTML(r, editable)}
     ${editable
       ? `<div class="sla-nota"><b>Mi nota</b><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           ${pdSelEstadoHTML(r, 'slaNota_' + r.id)}
@@ -370,7 +416,8 @@ function pdSlaPanelHTML(pend, resHoy, nombreAnalista, nombreAsesor, porAnalista,
       ${esp?`<span class="sla-pill esp">${esp} en espera</span>`:''}
       ${rez?`<span class="sla-pill rez">${rez} rezagado(s)</span>`:''}
       ${ver?`<span class="sla-pill venc">${ver} pasó de 1 día</span>`:''}
-      ${h.length?`<span class="sla-pill rad">${h.length} resuelto(s) hoy</span>`:''}</div></header>${filas}</div>`;
+      ${h.length?`<span class="sla-pill rad">${h.length} resuelto(s) hoy</span>`:''}
+      ${(()=>{ const k = p.concat(h).reduce((a,r)=>a + pdNotasSinVer(r.id).length, 0); return k ? `<span class="sla-pill" style="background:#FFEFC7;color:#8A6D23">${k} nota(s) sin ver</span>` : ''; })()}</div></header>${filas}</div>`;
   }).join('');
   return resumen + (bloques || '<p class="sub">No hay clientes pendientes con ninguna analista.</p>');
 }
@@ -713,7 +760,7 @@ async function paCargar(){
   if(typeof bvCargarTextos==='function') await bvCargarTextos();
   PD.festivos = new Set((rF.data||[]).map(x=>x.fecha));
   PD.ev = {};
-  await Promise.all([pdCargarEventos(PA.pend.concat(PA.resHoy)), pdCargarEntidadesNom()]);
+  await Promise.all([pdCargarEventos(PA.pend.concat(PA.resHoy)), pdCargarEntidadesNom(), pdCargarNotas(PA.pend.concat(PA.resHoy))]);
 }
 function paRender(){
   const hoy = pdHoy(), c = pdCuenta(PA.filas);
@@ -734,7 +781,9 @@ function paRender(){
       <p class="sub">Todo lo que tienes en consulta, de cualquier día. Cambia el estado a <b>En gestión</b> apenas lo tomes y a <b>En espera</b> cuando dependas del cliente, la entidad o el asesor: mientras está en espera tu reloj se detiene. Si pasa de ${PD_SLA_HORAS} horas hábiles de gestión, sale en rojo.</p>
       ${pdSlaPanelHTML(PA.pend||[], PA.resHoy||[], ()=>'', id=>PA.nombres[id]||'—', false, true)}</div>`;
   const saludo = (typeof bienvenidaAnalistaHTML==='function') ? bienvenidaAnalistaHTML(PA.opts.nombre, PA.pend||[], PA.resHoy||[], PA.nombres) : '';
-  PA.el.innerHTML = saludo + slaMio + `
+  const nNuevas = (PA.pend||[]).concat(PA.resHoy||[]).reduce((a,r)=>a + pdNotasSinVer(r.id).length, 0);
+  const alertaNotas = nNuevas ? `<div class="pd-alerta-nota">Tienes ${nNuevas} nota${nNuevas>1?'s':''} nueva${nNuevas>1?'s':''} del admin o del coordinador. Las ves resaltadas en amarillo en tus clientes pendientes: márcalas como vistas o respóndelas.</div>` : '';
+  PA.el.innerHTML = alertaNotas + saludo + slaMio + `
     <div class="card">
       <h2>Clientes que me enviaron los asesores</h2>
       <p class="sub">Clientes que ya enviaron toda la información y te asignaron para consulta. Marca cuáles pasaron a radicado y cuáles se perdieron, con el motivo.</p>
@@ -1110,8 +1159,9 @@ async function pdFicha(id){
   ov.innerHTML = '<div class="pd-modal pdf-modal"><p class="sub">Cargando ficha…</p></div>';
   delete PD.ev[id];
   const ced = r.cedula ? [...new Set([String(r.cedula), pdDig(r.cedula)])] : [];
-  const [, rc] = await Promise.all([
+  const [, , rc] = await Promise.all([
     pdCargarEventos([r]).then(pdCargarEntidadesNom),
+    supabase.from('produccion_notas').select('*').eq('produccion_id', r.id).order('creado_en').then(x=>{ if(x.error) PD.notasOff = true; else { PD.notasOff = false; PD.notas[r.id] = x.data || []; } }),
     ced.length ? supabase.from('creditos_coord').select('*').in('cedula_cliente', ced).order('fecha_radicado', { ascending:false }).limit(20) : Promise.resolve({ data:[] }),
   ]);
   pdfPintar(r, (rc && rc.data) || []);
@@ -1150,23 +1200,30 @@ function pdfPintar(r, creditos){
     ? `<table class="pdf-tab"><tr><th>Entidad</th><th>Monto</th><th>Estado</th><th>Radicado</th><th>Desembolso</th></tr>${creditos.map(c=>`<tr><td>${pdEsc(PD.entNom[c.entidad_id]||'—')}</td><td>${pdfPesos(c.monto)}</td><td>${pdEsc(c.estado==='desembolsado'?'Desembolsado':(c.estado==='radicado'?'Radicado':c.estado||'—'))}</td><td>${c.fecha_radicado?pdEsc(pdDia(c.fecha_radicado)):'—'}</td><td>${c.fecha_desembolso?pdEsc(pdDia(c.fecha_desembolso)):'—'}</td></tr>`).join('')}</table>`
     : '<p class="sub" style="margin:0">Esta cédula todavía no tiene créditos radicados en el consolidado.</p>'}</div>`;
   const gestor = pdEsGestor();
+  const ns = PD.notas[r.id] || [];
+  const hilo = ns.map(n=>`<li style="--c:#C99A2E"><b>${pdEsc(n.autor_nombre||'Admin')}:</b> ${pdEsc(n.texto)}
+      <div class="t">${pdEsc(pdfHora(n.creado_en))} · ${n.leida_en ? 'Vista ' + pdEsc(pdfHora(n.leida_en)) : '<b style="color:#991B1B">Sin ver todavía</b>'}</div>
+      ${n.respuesta ? `<div style="margin-top:4px;padding:6px 10px;background:#F2F8FA;border-radius:8px"><b>Respuesta de la analista:</b> ${pdEsc(n.respuesta)} <span class="t">· ${pdEsc(pdfHora(n.respondida_en))}</span></div>` : ''}</li>`).join('');
+  const notas = gestor ? `<div class="pdf-sec"><h3>Notas para la analista</h3>
+      ${PD.notasOff ? '<p class="sub" style="margin:0">Para enviar notas a la analista falta ejecutar el SQL 47 en Supabase.</p>' : `
+      ${hilo ? `<ul class="pdf-tl">${hilo}</ul>` : '<p class="sub" style="margin:0 0 6px">Todavía no le has dejado notas en este cliente.</p>'}
+      ${r.analista_id ? `<textarea id="pdfNota" rows="2" placeholder="Escribe la nota para ${pdEsc(pdNombreAnalista(r.analista_id))}. Le saldrá como alerta en su panel."></textarea>
+      <div class="row-actions" style="margin-top:8px"><button class="btn btn-primary" onclick="pdfEnviarNota('${r.id}')">Enviar nota a la analista</button></div>` : '<p class="sub" style="margin:0">Asígnale una analista para poder dejarle notas.</p>'}`}</div>` : '';
   const acciones = gestor ? `<div class="pdf-sec"><h3>Cambios</h3><div class="pdf-acc">
       <div><label>Analista</label><select onchange="pdfGuardar('${r.id}', { analista_id: this.value || null })"><option value="">Sin asignar</option>${(PD.analistas||[]).map(a=>`<option value="${a.id}" ${a.id===r.analista_id?'selected':''}>${pdEsc(a.nombre)}</option>`).join('')}</select></div>
       <div><label>Resultado</label><select onchange="pdfResultado('${r.id}', this.value)">${[['en_consulta','En consulta'],['radicado','Radicado'],['perdido','Perdido']].map(([v,t])=>`<option value="${v}" ${r.resultado===v?'selected':''}>${t}</option>`).join('')}</select></div>
       ${r.codigo_crm ? '' : `<div><label>Código CRM</label><div style="display:flex;gap:6px"><input type="text" id="pdfCod" placeholder="Ej: OPP-09100"><button class="btn btn-ghost" onclick="pdfCodigo('${r.id}')">Poner</button></div></div>`}
     </div>
-    <label>Nota sobre el cliente</label><textarea id="pdfNota" rows="2" placeholder="Nota o comentario">${pdEsc(r.motivo||'')}</textarea>
     <div class="msg" id="pdfMsg" style="display:none"></div>
-    <div class="row-actions" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary" onclick="pdfGuardarNota('${r.id}')">Guardar nota</button>
-      <button class="btn btn-ghost" style="color:#991B1B" onclick="pdfBorrar('${r.id}')">Eliminar registro</button></div></div>`
-    : (r.motivo ? `<div class="pdf-sec"><h3>Nota de la analista</h3><div class="sla-nota">${pdEsc(r.motivo)}</div></div>` : '');
+    <div class="row-actions" style="margin-top:12px"><button class="btn btn-ghost" style="color:#991B1B" onclick="pdfBorrar('${r.id}')">Eliminar registro</button></div></div>` : '';
   ov.innerHTML = `<div class="pd-modal pdf-modal">
     <div class="pdf-cab"><div><h2>${pdEsc(r.cliente||'Sin nombre')}</h2><p class="sub" style="margin:0">${pdCodigoHTML(r)}${r.cedula ? ' · CC ' + pdEsc(r.cedula) : ''}</p>
       <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><span class="sla-pill ${est[0]}">${est[1]}</span>${i.venc && r.resultado==='en_consulta' && !i.espera ? '<span class="sla-pill venc">Pasó de 1 día</span>' : ''}${i.rez && !i.espera ? '<span class="sla-pill rez">Rezagado</span>' : ''}</div></div>
       <button class="pdf-x" onclick="pdfCerrar()" title="Cerrar">×</button></div>
     <div class="pdf-grid">${datos}</div>
     ${espera}
-    ${gestor && r.motivo ? `<div class="pdf-sec"><h3>Nota actual</h3><div class="sla-nota">${pdEsc(r.motivo)}</div></div>` : ''}
+    ${r.motivo ? `<div class="pdf-sec"><h3>Nota de la analista</h3><div class="sla-nota">${pdEsc(r.motivo)}</div></div>` : ''}
+    ${notas}
     <div class="pdf-sec"><h3>Historial</h3><ul class="pdf-tl">${hist}</ul></div>
     ${causales}${cred}${acciones}</div>`;
 }
@@ -1190,7 +1247,13 @@ async function pdfResultado(id, v){
   if(error){ pdfMsg('No se pudo guardar: ' + error.message); return; }
   await pdfRecargar(id);
 }
-async function pdfGuardarNota(id){ await pdfGuardar(id, { motivo: (document.getElementById('pdfNota').value||'').trim() || null }); }
+async function pdfEnviarNota(id){
+  const t = (document.getElementById('pdfNota').value||'').trim();
+  if(!t){ pdfMsg('Escribe la nota.'); return; }
+  const { error } = await supabase.from('produccion_notas').insert({ produccion_id:id, texto:t });
+  if(error){ pdfMsg('No se pudo enviar: ' + error.message + ' (¿ya ejecutaste el SQL 47?)'); return; }
+  await pdfRecargar(id);
+}
 async function pdfCodigo(id){
   const c = (document.getElementById('pdfCod').value||'').trim().toUpperCase(); if(!c) return;
   const { error } = await supabase.from('produccion_diaria').update({ codigo_crm:c }).eq('id', id);
